@@ -95,6 +95,8 @@ Remove `scope_graph` if you only need module boundaries. `direct` graph mode sto
 
 The graph follows literal static calls, narrowly proven instance receivers, constructors, literal callbacks, named project functions, and exact Symfony service lookups. It also follows calls on a literal temporary `new` instance. A local variable assigned one literal `new` expression or exact container `get()` lookup is followed only through up to 31 straight-line calls with simple arguments. Branching, reassignment, escape, dynamic IDs, unproven mutable receivers, overridable dispatch and decorators are **not** silently treated as proven.
 
+A constructor-injected property is a proven receiver when it is private in a final class, or readonly (declared, promoted or through a `readonly class`) and either private or in a final class. Nullable types (`?Service`) are accepted. Passing a readonly property as an argument does not invalidate it, because PHP rejects every later write, reference or `unset` of an initialized readonly property; mutable properties stay invalidated by any such use. Calls on a method's return value (`$this->a->b()->c()`) and on non-private readonly properties of extensible classes remain unresolved. The [readonly receiver fixture](tests/readonly-receiver-corpus) covers these cases.
+
 For Symfony type, `#[Target]`, and service-ID resolution, install [mago-symfony-wiring](https://github.com/Byte-Kitsune/mago-symfony-wiring) and pass its complete dev service map:
 
 ```php

@@ -752,6 +752,9 @@ final class GraphHook implements AfterAnalysisHook
         if ($constructor === null) return [];
         $properties = [];
         $parameters = [];
+        // Initialized readonly properties cannot be written, unset or referenced afterwards: PHP throws.
+        $immutable = [];
+        $readonlyClass = $class->isReadonly();
         $className = $class->namespacedName instanceof Node\Name ? $class->namespacedName->toString() : (string) $class->name;
         foreach ($constructor->params as $position => $parameter) {
             if (!is_string($parameter->var->name)) continue;
@@ -759,13 +762,22 @@ final class GraphHook implements AfterAnalysisHook
             $binding = $this->parameterBinding($parameter, $position, $serviceId, $className);
             if ($binding === null) continue;
             $parameters[$name] = $binding;
-            if ($parameter->isPromoted() && $parameter->isPrivate() && ($class->isFinal() || $parameter->isReadonly())) $properties[$name] = [$binding[1], $binding[2], $binding[0], $binding[3]];
+            $readonly = $parameter->isReadonly() || $readonlyClass;
+            if (!$parameter->isPromoted() || !($parameter->isPrivate() ? $class->isFinal() || $readonly : $class->isFinal() && $readonly)) continue;
+            $properties[$name] = [$binding[1], $binding[2], $binding[0], $binding[3]];
+            if ($readonly) $immutable[$name] = true;
         }
         $declared = [];
+        $declaredReadonly = [];
         foreach ($class->getProperties() as $property) {
-            if (!$property->isPrivate() || (!$class->isFinal() && !$property->isReadonly()) || !$property->type instanceof Node\Name) continue;
-            $type = ($property->type->getAttribute('resolvedName') ?? $property->type)->toString();
-            foreach ($property->props as $declaration) if ($declaration->default === null) $declared[$declaration->name->toString()] = $type;
+            $readonly = $property->isReadonly() || $readonlyClass;
+            $typeNode = $property->type instanceof Node\NullableType ? $property->type->type : $property->type;
+            if ($property->isStatic() || !($property->isPrivate() ? $class->isFinal() || $readonly : $class->isFinal() && $readonly) || !$typeNode instanceof Node\Name) continue;
+            $type = ($typeNode->getAttribute('resolvedName') ?? $typeNode)->toString();
+            foreach ($property->props as $declaration) if ($declaration->default === null) {
+                $declared[$declaration->name->toString()] = $type;
+                if ($readonly) $declaredReadonly[$declaration->name->toString()] = true;
+            }
         }
         $allowedAssignments = [];
         // Only a leading sequence of exact constructor assignments is attested.
@@ -778,6 +790,7 @@ final class GraphHook implements AfterAnalysisHook
             $parameter = $assignment->expr->name;
             if (!isset($parameters[$parameter]) || strcasecmp($declared[$property], $parameters[$parameter][0]) !== 0 || isset($properties[$property])) break;
             $properties[$property] = [$parameters[$parameter][1], $parameters[$parameter][2], $parameters[$parameter][0], $parameters[$parameter][3]];
+            if (isset($declaredReadonly[$property])) $immutable[$property] = true;
             $allowedAssignments[spl_object_id($assignment)] = true;
         }
         foreach ($finder->find($class->stmts, static fn (Node $node): bool => $node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef || $node instanceof Node\Expr\PreInc || $node instanceof Node\Expr\PostInc || $node instanceof Node\Expr\PreDec || $node instanceof Node\Expr\PostDec || $node instanceof Node\Stmt\Unset_ || $node instanceof Node\Arg) as $mutation) {
@@ -789,11 +802,11 @@ final class GraphHook implements AfterAnalysisHook
             else $targets = [$mutation->var];
             foreach ($targets as $target) {
                 if ($target instanceof Node\Expr\PropertyFetch && $target->var instanceof Node\Expr\Variable && $target->var->name === 'this' && !$target->name instanceof Node\Identifier) {
-                    $properties = [];
+                    $properties = array_intersect_key($properties, $immutable);
                     continue;
                 }
                 $name = self::thisProperty($target);
-                if ($name !== null) unset($properties[$name]);
+                if ($name !== null && !isset($immutable[$name])) unset($properties[$name]);
             }
         }
         return $properties;
@@ -802,8 +815,9 @@ final class GraphHook implements AfterAnalysisHook
     /** @return array{string, string, string, ?string}|null Declared type, concrete type, proof and target service ID. */
     private function parameterBinding(Node\Param $parameter, int $position, ?string $serviceId, string $className): ?array
     {
-        if (!$parameter->type instanceof Node\Name) return null;
-        $type = ($parameter->type->getAttribute('resolvedName') ?? $parameter->type)->toString();
+        $typeNode = $parameter->type instanceof Node\NullableType ? $parameter->type->type : $parameter->type;
+        if (!$typeNode instanceof Node\Name) return null;
+        $type = ($typeNode->getAttribute('resolvedName') ?? $typeNode)->toString();
         if ($serviceId !== null && array_key_exists($position, $this->serviceConstructorBindings[$serviceId] ?? [])) {
             $targetId = $this->serviceConstructorBindings[$serviceId][$position];
             if ($targetId === null || !isset($this->serviceClassBindings[$targetId])) return null;

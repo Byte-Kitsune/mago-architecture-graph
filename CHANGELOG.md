@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Resolve calls through constructor-injected readonly properties in more cases: `readonly class`, readonly properties passed as arguments (for example to `new Consumer($this->dep)`), nullable types and public/protected readonly properties of final classes. Previously these produced "Unresolved instance receiver" and made `scope_graph` incomplete for most methods of typical Symfony services.
+- Support Mago 1.65, which renamed `NodeKind::Namespace` to `NodeKind::Namespace_`.
+
 ## 1.4.1 — 2026-12-08
 
 - Shared engine 0.4.1 with the native syntax fixes below. It installs into its own cache directory, so cached 0.4.0 binaries are replaced; update all companion packages together (Doctrine Query Budget 1.2.1, Symfony Wiring 1.3.1).
