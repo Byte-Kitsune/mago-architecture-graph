@@ -79,8 +79,8 @@ final class GraphHook implements AfterAnalysisHook
             try {
                 $statements = $parser->parse($source->contents);
                 $statements = (new NodeTraverser(new NameResolver()))->traverse($statements ?? []);
-            } catch (\Throwable) {
-                $unresolved[] = [$source->path, 0, 'PHP parse failed; graph coverage is incomplete'];
+            } catch (\Throwable $error) {
+                $unresolved[] = [$source->path, 0, 'PHP parse failed; graph coverage is incomplete: ' . self::parseFailure($error)];
                 return;
             }
             if ($this->graphObserver !== null) $comments->index($statements, $path, $source->contents);
@@ -862,5 +862,14 @@ final class GraphHook implements AfterAnalysisHook
     {
         $lineStart = strrpos(substr($source, 0, $position), "\n");
         return $position - ($lineStart === false ? 0 : $lineStart + 1);
+    }
+
+    /** Keeps the cause of a skipped file visible without leaking multi-line engine dumps into the report. */
+    private static function parseFailure(\Throwable $error): string
+    {
+        $message = preg_replace('/\s+/', ' ', trim($error->getMessage())) ?? '';
+        $message = preg_replace('/ on unknown line$/', '', $message) ?? $message;
+        if ($message === '') $message = $error::class;
+        return strlen($message) > 240 ? substr($message, 0, 237) . '...' : $message;
     }
 }

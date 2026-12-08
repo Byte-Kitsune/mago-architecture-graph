@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Native syntax frontend: emit enums and enum cases, `match`, `for`, `switch`, `break`/`continue`, `echo`/`print`, `isset`/`empty`/`exit`/`die`/`eval`/`include`/`require`, `unset`, `global`, `static`, `clone`, casts, `@`, `~`, all binary and compound-assignment operators, interpolated strings/heredocs, magic constants, anonymous classes, list destructuring, variable variables, `goto` and asymmetric visibility. Engine 0.4.0 rejected these files, so most real-world files produced only "PHP parse failed".
+- Multi-catch (`catch (A | B $e)`) now yields a flat name list instead of a `UnionType`, which crashed php-parser's `NameResolver` on every such file.
+- Fix php-parser parity: `++$x`/`--$x` operand field, global fallback of unqualified constants (`PHP_EOL`), `self::$property` names, attributes and types on class and top-level constants.
+- Query budget: evaluate every `match` arm (previously arms would have been skipped), count `echo` expressions, and invalidate list-destructured variables.
+- A source that is not valid UTF-8 is rejected for that file only; it no longer breaks the shared engine session for every following file.
+- "PHP parse failed" graph findings now include the underlying reason.
+- Add `tests/native-ast-parity.php`, which compares the native AST with php-parser for any set of files.
+
 ## 1.4.0 — 2026-11-09
 
 - Publish the 1.4.0-RC1 functionality as a stable release: proven literal eager callback edges, declaration-only framework hook inventory and shared engine 0.4.0.

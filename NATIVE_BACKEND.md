@@ -32,6 +32,12 @@ Source builds use Rust 1.99.0 because the pinned Mago parser dependency declares
 
 The default parser performs no PHP grammar fallback. Unsupported syntax is reported as incomplete/error evidence rather than being treated as a successful empty analysis.
 
+Still rejected (each with a specific message, the file is reported as incomplete): property hooks, partial-application `?` placeholders, integer literals beyond 64 bits, non-finite float literals, string literals that are not valid UTF-8, and sources that are not valid UTF-8. To check native AST parity against php-parser for your own sources:
+
+```sh
+MAGO_NATIVE_ENGINE=/path/to/mago-extension-engine php tests/native-ast-parity.php src/Some/File.php ...
+```
+
 For diagnosis only, MAGO_EXTENSION_BACKEND=php selects the retained reference implementation. tests/native-parity.py compares complete reports under both backends. This reference path is not an automatic production fallback.
 
 MAGO_NATIVE_TRACE=1 writes native recursion call paths to stderr without changing the normal report. Mago captures worker stderr internally; it is not normally shown after a successful worker request. To retain these paths, also set MAGO_NATIVE_TRACE_FILE to an absolute writable regular-file path:
