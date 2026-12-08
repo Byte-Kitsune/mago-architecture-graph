@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 — 2026-12-08
 
+- Shared engine 0.4.1 with the native syntax fixes below. It installs into its own cache directory, so cached 0.4.0 binaries are replaced; update all companion packages together (Doctrine Query Budget 1.2.1, Symfony Wiring 1.3.1).
 - Native syntax frontend: emit enums and enum cases, `match`, `for`, `switch`, `break`/`continue`, `echo`/`print`, `isset`/`empty`/`exit`/`die`/`eval`/`include`/`require`, `unset`, `global`, `static`, `clone`, casts, `@`, `~`, all binary and compound-assignment operators, interpolated strings/heredocs, magic constants, anonymous classes, list destructuring, variable variables, `goto` and asymmetric visibility. Engine 0.4.0 rejected these files, so most real-world files produced only "PHP parse failed".
 - Multi-catch (`catch (A | B $e)`) now yields a flat name list instead of a `UnionType`, which crashed php-parser's `NameResolver` on every such file.
 - Fix php-parser parity: `++$x`/`--$x` operand field, global fallback of unqualified constants (`PHP_EOL`), `self::$property` names, attributes and types on class and top-level constants.
