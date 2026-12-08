@@ -68,7 +68,7 @@ final class BoundaryHook implements NodeAnalysisHook
     private function namespaceFor(SourceFile $source, Node $item): string
     {
         foreach ($source->getAncestors($item) as $ancestor) {
-            if ($ancestor->kind !== NodeKind::Namespace) continue;
+            if ($ancestor->kind->value !== 'Namespace') continue; // case renamed to Namespace_ in Mago 1.65
             foreach ($source->getChildren($ancestor) as $child) {
                 if ($child->kind === NodeKind::Identifier) return $source->getResolvedName($child)?->name ?? $source->getText($child);
             }
