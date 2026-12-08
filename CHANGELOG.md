@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.2 — 2026-12-08
 
 - Resolve calls through constructor-injected readonly properties in more cases: `readonly class`, readonly properties passed as arguments (for example to `new Consumer($this->dep)`), nullable types and public/protected readonly properties of final classes. Previously these produced "Unresolved instance receiver" and made `scope_graph` incomplete for most methods of typical Symfony services.
 
