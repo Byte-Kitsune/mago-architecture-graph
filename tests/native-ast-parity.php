@@ -5,8 +5,10 @@ declare(strict_types=1);
 // Compares the native syntax frontend with nikic/php-parser for the given files.
 // Usage: php tests/native-ast-parity.php FILE...   (exit 1 on any difference)
 
-require __DIR__ . '/source-autoload.php';
+require dirname(__DIR__) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/src/NativeEngine.php';
 require_once dirname(__DIR__) . '/src/NativeParser.php';
+require_once dirname(__DIR__) . '/src/NativeRuntime.php';
 
 use PhpParser\Node;
 use PhpParser\NodeTraverser;
