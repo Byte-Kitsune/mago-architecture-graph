@@ -84,6 +84,7 @@ final class GraphHook implements AfterAnalysisHook
                 return;
             }
             if ($this->graphObserver !== null) $comments->index($statements, $path, $source->contents);
+            $receiverTypes = [];
             foreach ($finder->findInstanceOf($statements, Node\Stmt\Class_::class) as $class) {
                 if (!$class->namespacedName instanceof Node\Name) continue;
                 $className = $class->namespacedName->toString();
@@ -132,6 +133,7 @@ final class GraphHook implements AfterAnalysisHook
                                 $calls[] = self::edge($symbol, $targetClass . '::' . $localCall->name->toString(), $path, $source->path, $source->contents, $localCall, 'straight-line local instance of ' . $targetClass);
                             }
                         }
+                        $typedReceivers = [];
                         foreach ($instanceCalls as $call) {
                             if (isset($consumedLookups[spl_object_id($call)])) continue;
                             if (!$call->name instanceof Node\Identifier) {
@@ -156,12 +158,25 @@ final class GraphHook implements AfterAnalysisHook
                             }
                             $binding = self::receiverBinding($call->var, $call->name->toString(), $class, $className, $properties);
                             if ($binding === null) {
-                                $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "Unresolved instance receiver in {$symbol}"];
+                                $typedReceivers[] = $call;
                                 continue;
                             }
                             [$targetClass, $evidence, $targetService] = $binding;
                             if ($call->getAttribute('eagerCallback')) $evidence = 'literal instance callback via ' . $evidence;
                             $calls[] = self::edge($symbol, $targetClass . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, $evidence, $targetService ?? ($call->var instanceof Node\Expr\Variable && $call->var->name === 'this' ? $serviceId : null));
+                        }
+                        // Fallback: Mago's inferred receiver type, accepted only when it names concrete class-likes.
+                        $inferred = $typedReceivers === [] ? [] : self::inferredReceiverClasses($files[$path], $typedReceivers, $receiverTypes);
+                        foreach ($typedReceivers as $index => $call) {
+                            if ($inferred[$index] === null) {
+                                $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "Unresolved instance receiver in {$symbol}"];
+                                continue;
+                            }
+                            foreach ($inferred[$index] as $targetClass) {
+                                $evidence = 'Mago inferred receiver type ' . $targetClass;
+                                if ($call->getAttribute('eagerCallback')) $evidence = 'literal instance callback via ' . $evidence;
+                                $calls[] = self::edge($symbol, $targetClass . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, $evidence);
+                            }
                         }
                         foreach ($creations as $creation) {
                             if (!$creation->class instanceof Node\Name || in_array(strtolower($creation->class->toString()), ['static', 'parent'], true)) {
@@ -324,6 +339,15 @@ final class GraphHook implements AfterAnalysisHook
             foreach ($nodes[$key]['unresolved'] as $issue) $unresolved[] = $issue;
             $calls = array_values(array_filter($nodes[$key]['calls'], static fn ($call) => $graph->withinRoot(self::targetType($call['to']))));
             foreach ($calls as $index => $call) {
+                if (str_contains($call['evidence'], 'Mago inferred receiver type ')) {
+                    // An inferred value is not known to come from the container, so a Symfony alias does not apply.
+                    [$receiverType] = explode('::', $call['to'], 2);
+                    if ($context->codebase->getInterface($receiverType) !== null) {
+                        $unresolved[] = [$call['file'], $call['position'], 'Inferred receiver type is an interface; implementation dispatch is not modeled: ' . $receiverType];
+                        unset($calls[$index]);
+                    }
+                    continue;
+                }
                 if (!str_starts_with($call['evidence'], 'declared promoted property ') && !str_starts_with($call['evidence'], 'constructor-attested property ')) continue;
                 [$interface, $method] = explode('::', $call['to'], 2);
                 if ($context->codebase->getInterface($interface) === null) continue;
@@ -746,6 +770,51 @@ final class GraphHook implements AfterAnalysisHook
     }
 
     /** @return array<string, array{string, string, string, ?string}> */
+    /**
+     * Resolves receivers through the type Mago inferred for the exact receiver expression. Only unions of named
+     * class-likes (optionally nullable) qualify: `$this`/`static` types keep overridable dispatch unresolved, and
+     * mixed, object, generic or callable shapes stay unresolved.
+     *
+     * @param list<Node\Expr\MethodCall> $calls
+     * @param array<string, list<string>|null> $cache
+     * @return list<list<string>|null>
+     */
+    private static function inferredReceiverClasses(\Mago\Sdk\Analyzer\FileAnalysis $file, array $calls, array &$cache): array
+    {
+        $keys = [];
+        $missing = [];
+        foreach ($calls as $index => $call) {
+            $start = $call->var->getStartFilePos();
+            $end = $call->var->getEndFilePos();
+            if ($start < 0 || $end < $start) { $keys[$index] = null; continue; }
+            $key = $start . ':' . ($end + 1);
+            $keys[$index] = $key;
+            if (!array_key_exists($key, $cache) && !isset($missing[$key])) $missing[$key] = new Span($start, $end + 1);
+        }
+        if ($missing !== []) {
+            try {
+                $types = $file->getMultipleExpressionTypes(array_values($missing));
+            } catch (\Mago\Sdk\Exception\InvalidArgumentException) {
+                $types = array_fill(0, count($missing), null);
+            }
+            foreach (array_keys($missing) as $position => $key) $cache[$key] = self::namedClasses($types[$position]);
+        }
+        return array_map(static fn (?string $key): ?array => $key === null ? null : $cache[$key], $keys);
+    }
+
+    /** @return list<string>|null */
+    private static function namedClasses(?\Mago\Sdk\Analyzer\Type $type): ?array
+    {
+        if ($type === null) return null;
+        $classes = [];
+        foreach ($type->atomicTypes as $atomic) {
+            if ($atomic instanceof \Mago\Sdk\Analyzer\Type\SimpleAtomicType && $atomic->kind === \Mago\Sdk\Analyzer\Type\SimpleAtomicTypeKind::Null) continue;
+            if (!$atomic instanceof \Mago\Sdk\Analyzer\Type\NamedObjectType || $atomic->isThis || $atomic->static || ($atomic->intersections ?? []) !== []) return null;
+            $classes[ltrim($atomic->name, '\\')] = true;
+        }
+        return $classes === [] ? null : array_keys($classes);
+    }
+
     private function injectedProperties(Node\Stmt\Class_ $class, NodeFinder $finder, ?string $serviceId = null): array
     {
         $constructor = $class->getMethod('__construct');

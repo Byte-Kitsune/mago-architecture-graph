@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fall back to the type Mago inferred for the receiver expression when no constructor proof applies. Calls on local variables, parameters, method-return chains and reassigned or branched locals now become edges when the type is a union of named class-likes; `$this`/`static`, `mixed` and shapes stay unresolved.
+- Interface-typed inferred receivers are reported as "Inferred receiver type is an interface; implementation dispatch is not modeled" instead of an unindexed call target.
+
 ## 1.4.2 — 2026-12-08
 
 - Resolve calls through constructor-injected readonly properties in more cases: `readonly class`, readonly properties passed as arguments (for example to `new Consumer($this->dep)`), nullable types and public/protected readonly properties of final classes. Previously these produced "Unresolved instance receiver" and made `scope_graph` incomplete for most methods of typical Symfony services.

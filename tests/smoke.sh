@@ -109,7 +109,7 @@ php -r '
 $issues=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR)["issues"];
 $incomplete=array_values(array_filter($issues,fn($issue)=>$issue["code"]==="byte-kitsune/architecture-graph/scope-graph-incomplete"));
 $proofs=array_values(array_filter($issues,fn($issue)=>str_ends_with($issue["code"],"-entrypoint-method")));
-if (count($incomplete)!==1 || $proofs!==[] || !str_contains($incomplete[0]["message"],"Unresolved instance receiver")) throw new RuntimeException("Mutable constructor property was treated as a proof.");
+if (count($incomplete)!==1 || $proofs!==[] || !(str_contains($incomplete[0]["message"],"Unresolved instance receiver") || str_contains($incomplete[0]["message"],"interface; implementation dispatch is not modeled: App\\Port"))) throw new RuntimeException("Mutable constructor property was treated as a proof.");
 echo "Mutable property corpus passed\n";
 ' "$report"
 cd ../dispatch-corpus
@@ -122,7 +122,7 @@ php -r '
 $issues=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR)["issues"];
 $denied=array_values(array_filter($issues,fn($issue)=>str_ends_with($issue["code"],"scope-forbidden-entrypoint-method")));
 $incomplete=array_values(array_filter($issues,fn($issue)=>str_ends_with($issue["code"],"scope-graph-incomplete")));
-if (count($denied)!==8 || count($incomplete)!==16) throw new RuntimeException("Expanded dispatch classification changed.");
+if (count($denied)!==9 || count($incomplete)!==15) throw new RuntimeException("Expanded dispatch classification changed.");
 $reasons=implode(" ",array_column($incomplete,"message"));
 foreach (["Nested or indirect dispatch", "Dynamic function", "Dynamic or relative construction", "not a static method", "Unresolved instance receiver", "Unproven callback invocation", "function:App\\dynamicHelper", "Unproven Symfony container lookup", "Symfony container lookup result escapes immediate call"] as $reason) if (!str_contains($reasons,$reason)) throw new RuntimeException("Missing dispatch gap: ".$reason);
 $edges=[];
@@ -228,13 +228,16 @@ $issues=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR)["i
 $prefix="byte-kitsune/architecture-graph/";
 $denied=array_values(array_filter($issues,fn($issue)=>$issue["code"]===$prefix."scope-forbidden-entrypoint-method"));
 $incomplete=array_values(array_filter($issues,fn($issue)=>$issue["code"]===$prefix."scope-graph-incomplete"));
-if (count($denied)!==2 || count($incomplete)!==3) throw new RuntimeException("Local receiver coverage changed.");
-$reasons=implode(" ",array_column($incomplete,"message"));
-foreach (["reassigned","branched","escaped"] as $method) if (!str_contains($reasons,$method)) throw new RuntimeException("Unsafe local receiver was not rejected: ".$method);
+// Reassigned, branched and escaped locals are resolved through the type Mago inferred at the call:
+// only the branch that may still hold Gateway reaches it; the reassigned local holds OtherGateway.
+if (count($denied)!==3 || count($incomplete)!==0) throw new RuntimeException("Local receiver coverage changed.");
+$sources=[];
+foreach ($denied as $issue) { $proof=json_decode(substr($issue["notes"][0],strlen("graph-evidence: ")),true,512,JSON_THROW_ON_ERROR); $sources[]=$proof["edges"][0]["from"]??""; }
+if (!in_array("App\\Scope\\UnsafeEntry::branched",$sources,true) || in_array("App\\Scope\\UnsafeEntry::reassigned",$sources,true)) throw new RuntimeException("Inferred local receiver types were not applied per branch.");
 $evidence=[];
 foreach ($denied as $issue) {
     $proof=json_decode(substr($issue["notes"][0],strlen("graph-evidence: ")),true,512,JSON_THROW_ON_ERROR);
-    if (($proof["complete"]??null)!==false) throw new RuntimeException("Unsafe receiver scope was certified complete.");
+    if (($proof["complete"]??null)!==true) throw new RuntimeException("Fully inferred receiver scope was not certified complete.");
     $evidence[]=$proof["edges"][0]["evidence"]??"";
 }
 foreach (["literal temporary instance","straight-line local instance"] as $name) if (!str_contains(implode(" ",$evidence),$name)) throw new RuntimeException("Missing exact receiver evidence: ".$name);
