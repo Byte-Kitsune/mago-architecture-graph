@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.3 — 2026-12-09
 
 - Fall back to the type Mago inferred for the receiver expression when no constructor proof applies. Calls on local variables, parameters, method-return chains and reassigned or branched locals now become edges when the type is a union of named class-likes; `$this`/`static`, `mixed` and shapes stay unresolved.
 - Resolve inherited methods to their declaring class (`LoggerData::withException()` declared in `BasicLoggable`) instead of reporting an absent call target; methods inherited from classes outside the namespace root are skipped like other external calls.
