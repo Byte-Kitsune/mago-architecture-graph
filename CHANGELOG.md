@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.4 — 2026-12-09
 
 - Add `scope_graph.incomplete_level` (`error` by default, `warning` or `note`) to set the severity of `scope-graph-incomplete` issues. Gaps are still reported and proofs and the attestation keep `complete: false`.
 
