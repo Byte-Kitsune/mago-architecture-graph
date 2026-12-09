@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `scope_graph.incomplete_level` (`error` by default, `warning` or `note`) to set the severity of `scope-graph-incomplete` issues. Gaps are still reported and proofs and the attestation keep `complete: false`.
+
 ## 1.4.3 — 2026-12-09
 
 - Fall back to the type Mago inferred for the receiver expression when no constructor proof applies. Calls on local variables, parameters, method-return chains and reassigned or branched locals now become edges when the type is a union of named class-likes; `$this`/`static`, `mixed` and shapes stay unresolved.

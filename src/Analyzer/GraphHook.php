@@ -640,7 +640,9 @@ final class GraphHook implements AfterAnalysisHook
             }
             $reportableProofs[] = [$scope, $permission, $proof, $target];
         }
-        foreach ([...$unresolved, ...array_values($depthWarnings)] as [$file, $position, $reason]) $this->report($context, Level::Error, 'scope-graph-incomplete', 'Call graph coverage is incomplete: ' . $reason, $file, $position, $position + 1);
+        // The severity is configurable; completeness itself stays recorded in every proof and the attestation.
+        $incompleteLevel = match ($graph->incompleteLevel) { 'warning' => Level::Warning, 'note' => Level::Note, default => Level::Error };
+        foreach ([...$unresolved, ...array_values($depthWarnings)] as [$file, $position, $reason]) $this->report($context, $incompleteLevel, 'scope-graph-incomplete', 'Call graph coverage is incomplete: ' . $reason, $file, $position, $position + 1);
         $complete = $unresolved === [] && $depthWarnings === [] && !$cycleIncomplete;
         foreach ($reportableProofs as [$scope, $permission, $proof, $target]) $this->reportProof($context, $scope, $permission, $proof, $target, $complete);
         if ($files !== []) {

@@ -91,6 +91,8 @@ Create `.mago/architecture-policy.json`. Paths are relative to the project root;
 }
 ```
 
+`scope-graph-incomplete` issues are errors by default. Set `"incomplete_level": "warning"` (or `"note"`) in `scope_graph` to keep a run green while dynamic code remains; the gaps are still reported, and every proof and the attestation keep `complete: false`.
+
 Remove `scope_graph` if you only need module boundaries. `direct` graph mode stops after one edge; `transitive` follows calls up to `max_depth` (1–64). A `path_pattern` ending in `/` matches a directory prefix; `*` matches one nonempty segment. `module_family` can capture such segments and restrict imports between instances; see the [module fixture](tests/corpus/policy.json). The [graph fixture](tests/graph-corpus/policy.json) shows separate allow and deny scopes.
 
 The graph follows literal static calls, narrowly proven instance receivers, constructors, literal callbacks, named project functions, and exact Symfony service lookups. It also follows calls on a literal temporary `new` instance. A local variable assigned one literal `new` expression or exact container `get()` lookup is followed only through up to 31 straight-line calls with simple arguments. Branching, reassignment, escape, dynamic IDs, unproven mutable receivers, overridable dispatch and decorators are **not** silently treated as proven.

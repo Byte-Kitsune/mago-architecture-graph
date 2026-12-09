@@ -12,6 +12,8 @@ final class GraphPolicy
     public readonly bool $enabled;
     public readonly string $mode;
     public readonly int $maxDepth;
+    /** Severity of scope-graph-incomplete issues: error (default), warning or note. */
+    public readonly string $incompleteLevel;
     public readonly string $sourceRoot;
     public readonly string $namespaceRoot;
     /** @var list<array<string, mixed>> */
@@ -41,12 +43,13 @@ final class GraphPolicy
             $this->enabled = true;
             $this->mode = 'transitive';
             $this->maxDepth = 64;
+            $this->incompleteLevel = 'error';
             $this->sourceRoot = $this->namespaceRoot = '';
             $this->scopes = $scopes;
             $this->permissions = $this->exclusions = [];
             return;
         }
-        if (!is_array($value) || array_is_list($value) || array_diff(array_keys($value), ['version', 'enabled', 'mode', 'max_depth', 'source_root', 'namespace_root', 'scopes', 'method_permissions', 'unlisted_method_policy', 'exclusions']) !== [] || ($value['version'] ?? null) !== '1' || !is_bool($value['enabled'] ?? null) || !in_array($value['mode'] ?? null, ['direct', 'transitive'], true) || !is_int($value['max_depth'] ?? null) || $value['max_depth'] < 1 || $value['max_depth'] > 64 || !self::path($value['source_root'] ?? null) || !self::namespace($value['namespace_root'] ?? null) || !in_array($value['unlisted_method_policy'] ?? 'deny', ['allow', 'deny'], true)) throw new InvalidArgumentException('Invalid scope graph policy.');
+        if (!is_array($value) || array_is_list($value) || array_diff(array_keys($value), ['version', 'enabled', 'mode', 'max_depth', 'source_root', 'namespace_root', 'scopes', 'method_permissions', 'unlisted_method_policy', 'exclusions', 'incomplete_level']) !== [] || ($value['version'] ?? null) !== '1' || !is_bool($value['enabled'] ?? null) || !in_array($value['mode'] ?? null, ['direct', 'transitive'], true) || !is_int($value['max_depth'] ?? null) || $value['max_depth'] < 1 || $value['max_depth'] > 64 || !self::path($value['source_root'] ?? null) || !self::namespace($value['namespace_root'] ?? null) || !in_array($value['unlisted_method_policy'] ?? 'deny', ['allow', 'deny'], true) || !in_array($value['incomplete_level'] ?? 'error', ['error', 'warning', 'note'], true)) throw new InvalidArgumentException('Invalid scope graph policy.');
         foreach (['scopes', 'method_permissions', 'exclusions'] as $key) if (isset($value[$key]) && (!is_array($value[$key]) || !array_is_list($value[$key]))) throw new InvalidArgumentException('Invalid scope graph list.');
         $scopes = $value['scopes'] ?? [];
         $permissions = $value['method_permissions'] ?? [];
@@ -64,6 +67,7 @@ final class GraphPolicy
         $this->enabled = $value['enabled'];
         $this->mode = $value['mode'];
         $this->maxDepth = $value['max_depth'];
+        $this->incompleteLevel = $value['incomplete_level'] ?? 'error';
         $this->sourceRoot = rtrim($value['source_root'], '/');
         $this->namespaceRoot = rtrim($value['namespace_root'], '\\');
         $this->scopes = $scopes;

@@ -71,6 +71,7 @@ jobs:
       - run: sh tests/requirements-smoke.sh
       - run: sh tests/namespace-smoke.sh
       - run: sh tests/readonly-receiver-smoke.sh
+      - run: sh tests/incomplete-level-smoke.sh
       - run: php tests/comment-metadata.php
       - name: Compare complete PHP and Rust reports
         if: matrix.backend == 'rust'
