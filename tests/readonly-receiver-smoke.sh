@@ -32,5 +32,8 @@ foreach (array_keys($edges) as $edge) if (str_starts_with($edge, "app\\http\\mix
 if (!isset($edges["app\\http\\interfacereceiver::run -> lib\\portimplementation::load"])) throw new RuntimeException("Interface receiver was not dispatched to its implementation.");
 if (!isset($edges["app\\http\\inheritedmethod::run -> lib\\basestore::archive"])) throw new RuntimeException("Inherited method was not resolved to its declaration.");
 if (!isset($edges["app\\http\\parentcall::run -> lib\\basestore::archive"])) throw new RuntimeException("parent:: call was not resolved.");
+foreach (["app\\http\\unqualifiedbuiltin::run -> lib\\store::save", "app\\http\\unqualifiedbuiltin::run -> lib\\basestore::archive", "app\\http\\nullsafereceiver::run -> lib\\store::save"] as $edge) if (!isset($edges[$edge])) throw new RuntimeException("Missing eager builtin or nullsafe edge: {$edge}.");
+if (!str_contains($unknown, "Nested or indirect dispatch in App\\Http\\DeferredClosure::run") || isset($edges["app\\http\\deferredclosure::run -> lib\\store::save"])) throw new RuntimeException("Deferred closure was treated as invoked.");
+if (!str_contains($unknown, "Nested or indirect dispatch in App\\Shadow\\Shadowed::run") || isset($edges["app\\shadow\\shadowed::run -> lib\\store::save"])) throw new RuntimeException("Shadowed builtin was treated as the global function.");
 echo "Readonly and inferred receiver resolution passed\n";
 ' "$output/snapshot.json"

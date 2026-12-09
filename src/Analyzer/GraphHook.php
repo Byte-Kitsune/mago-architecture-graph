@@ -74,7 +74,29 @@ final class GraphHook implements AfterAnalysisHook
         foreach ($serviceVariants as $class => $variants) {
             if (count($variants) > 64) throw new \InvalidArgumentException("More than 64 constructor variants for {$class}.");
         }
-        $indexFile = function (string $path) use (&$nodes, &$indexed, &$duplicates, &$unresolved, &$aliasesByClass, &$functionCoverage, &$constructorTargets, $serviceVariants, $files, $context, $parser, $finder, $graph, $comments): void {
+        // PHP resolves an unqualified function call to the namespaced function if it exists, else to the global one.
+        // With the complete function set known, calls that can only reach the global builtin are fully qualified,
+        // so builtins such as array_map are recognized exactly as if written with a leading backslash.
+        $functionExists = [];
+        $qualifyGlobalFunctions = function (array $statements) use (&$functionExists, $context, $finder): void {
+            $calls = [];
+            $names = [];
+            foreach ($finder->findInstanceOf($statements, Node\Expr\FuncCall::class) as $call) {
+                if (!$call->name instanceof Node\Name || $call->name->isFullyQualified() || !$call->name->isUnqualified()) continue;
+                $namespaced = $call->name->getAttribute('namespacedName');
+                $calls[] = [$call, $namespaced instanceof Node\Name ? $namespaced->toString() : null];
+                foreach ([$namespaced instanceof Node\Name ? $namespaced->toString() : null, $call->name->toString()] as $name) {
+                    if ($name !== null && !array_key_exists(strtolower($name), $functionExists)) $names[strtolower($name)] = $name;
+                }
+            }
+            if ($names !== []) foreach ($context->codebase->checkMultipleFunctionsExist(array_values($names)) as $index => $exists) $functionExists[array_keys($names)[$index]] = $exists;
+            foreach ($calls as [$call, $namespaced]) {
+                if ($namespaced !== null && $functionExists[strtolower($namespaced)]) continue;
+                if (!$functionExists[strtolower($call->name->toString())]) continue;
+                $call->name = new Node\Name\FullyQualified($call->name->toString(), $call->name->getAttributes());
+            }
+        };
+        $indexFile = function (string $path) use ($qualifyGlobalFunctions, &$nodes, &$indexed, &$duplicates, &$unresolved, &$aliasesByClass, &$functionCoverage, &$constructorTargets, $serviceVariants, $files, $context, $parser, $finder, $graph, $comments): void {
             if (isset($indexed[$path])) return;
             $indexed[$path] = true;
             $context->cancellation->throwIfCancelled();
@@ -82,6 +104,7 @@ final class GraphHook implements AfterAnalysisHook
             try {
                 $statements = $parser->parse($source->contents);
                 $statements = (new NodeTraverser(new NameResolver()))->traverse($statements ?? []);
+                $qualifyGlobalFunctions($statements);
             } catch (\Throwable $error) {
                 $unresolved[] = [$source->path, 0, 'PHP parse failed; graph coverage is incomplete: ' . self::parseFailure($error)];
                 return;
@@ -166,7 +189,7 @@ final class GraphHook implements AfterAnalysisHook
                                 $calls[] = self::edge($symbol, $targetClass . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, 'Symfony literal service ID ' . $id . ' -> ' . $targetClass, $id);
                                 continue;
                             }
-                            if (self::isContainerGet($call, $properties)) {
+                            if ($call instanceof Node\Expr\MethodCall && self::isContainerGet($call, $properties)) {
                                 $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "Symfony container lookup result escapes immediate call in {$symbol}"];
                                 continue;
                             }

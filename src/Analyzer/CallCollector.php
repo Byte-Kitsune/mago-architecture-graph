@@ -47,7 +47,10 @@ final class CallCollector
             } elseif ($node instanceof Node\Expr\FuncCall) {
                 if ($node->isFirstClassCallable()) $unknown[] = $node; else $functions[] = $node;
             } elseif ($node instanceof Node\Expr\New_) $constructors[] = $node;
-            elseif ($node instanceof Node\Expr\NullsafeMethodCall) $unknown[] = $node;
+            elseif ($node instanceof Node\Expr\NullsafeMethodCall) {
+                // `?->` calls immediately unless the receiver is null, in which case nothing is called.
+                if ($node->isFirstClassCallable()) $unknown[] = $node; else $instance[] = $node;
+            }
             foreach (array_reverse($node->getSubNodeNames()) as $field) {
                 $value = $node->$field;
                 if ($value instanceof Node) $stack[] = $value;

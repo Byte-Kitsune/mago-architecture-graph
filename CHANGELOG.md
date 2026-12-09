@@ -6,6 +6,8 @@
 - Resolve inherited methods to their declaring class (`LoggerData::withException()` declared in `BasicLoggable`) instead of reporting an absent call target; methods inherited from classes outside the namespace root are skipped like other external calls.
 - Expand overridable dispatch over the complete class hierarchy: `$this->method()` and `static::method()` in non-final classes and inferred receiver types (including interfaces) produce an edge to every declaration a descendant can select. An incomplete or oversized hierarchy is reported explicitly.
 - Resolve `parent::method()` calls.
+- Unqualified calls to builtins in namespaced code (`array_map(fn ...)`, `usort(...)`, `call_user_func(...)`) are treated like their fully qualified form when no namespaced function of that name exists in the complete function set, so their eager callbacks are followed. Deferred closures stay incomplete.
+- Nullsafe method calls (`$a?->b()`) are followed like ordinary calls.
 - Constructors inherited from classes outside the namespace root (for example `\RuntimeException`) no longer make the graph incomplete.
 
 ## 1.4.2 — 2026-12-08
