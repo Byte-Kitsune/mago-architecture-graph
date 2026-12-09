@@ -8,6 +8,8 @@
 - Resolve `parent::method()` calls.
 - Unqualified calls to builtins in namespaced code (`array_map(fn ...)`, `usort(...)`, `call_user_func(...)`) are treated like their fully qualified form when no namespaced function of that name exists in the complete function set, so their eager callbacks are followed. Deferred closures stay incomplete.
 - Nullsafe method calls (`$a?->b()`) are followed like ordinary calls.
+- Index enum methods (enums dispatch like final classes); engine-provided `cases()`, `from()` and `tryFrom()` have no source body and are no longer reported as unindexed targets.
+- Accept inferred `static`/`$this` return types, intersections, enum (case) types and templates bounded by a class as receivers; all are expanded over the class hierarchy.
 - Constructors inherited from classes outside the namespace root (for example `\RuntimeException`) no longer make the graph incomplete.
 
 ## 1.4.2 — 2026-12-08

@@ -35,5 +35,7 @@ if (!isset($edges["app\\http\\parentcall::run -> lib\\basestore::archive"])) thr
 foreach (["app\\http\\unqualifiedbuiltin::run -> lib\\store::save", "app\\http\\unqualifiedbuiltin::run -> lib\\basestore::archive", "app\\http\\nullsafereceiver::run -> lib\\store::save"] as $edge) if (!isset($edges[$edge])) throw new RuntimeException("Missing eager builtin or nullsafe edge: {$edge}.");
 if (!str_contains($unknown, "Nested or indirect dispatch in App\\Http\\DeferredClosure::run") || isset($edges["app\\http\\deferredclosure::run -> lib\\store::save"])) throw new RuntimeException("Deferred closure was treated as invoked.");
 if (!str_contains($unknown, "Nested or indirect dispatch in App\\Shadow\\Shadowed::run") || isset($edges["app\\shadow\\shadowed::run -> lib\\store::save"])) throw new RuntimeException("Shadowed builtin was treated as the global function.");
+foreach (["app\\http\\enumreceiver::run -> app\\http\\tasktype::getvalue", "app\\http\\tasktype::getvalue -> app\\http\\tasktype::label", "app\\http\\staticfactory::run -> app\\http\\loggable::with"] as $edge) if (!isset($edges[$edge])) throw new RuntimeException("Missing enum or static-return edge: {$edge}.");
+if (str_contains($unknown, "EnumReceiver::run") || str_contains($unknown, "TaskType::") || str_contains($unknown, "StaticFactory::run")) throw new RuntimeException("Enum or static-return dispatch stayed incomplete.");
 echo "Readonly and inferred receiver resolution passed\n";
 ' "$output/snapshot.json"

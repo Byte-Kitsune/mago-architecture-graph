@@ -111,7 +111,14 @@ final class GraphHook implements AfterAnalysisHook
             }
             if ($this->graphObserver !== null) $comments->index($statements, $path, $source->contents);
             $receiverTypes = [];
-            foreach ($finder->findInstanceOf($statements, Node\Stmt\Class_::class) as $class) {
+            $classLikes = $finder->findInstanceOf($statements, Node\Stmt\Class_::class);
+            foreach ($finder->findInstanceOf($statements, Node\Stmt\Enum_::class) as $enum) {
+                // An enum behaves as a final class for dispatch: its methods cannot be overridden.
+                $asClass = new Node\Stmt\Class_($enum->name, ['flags' => \PhpParser\Modifiers::FINAL, 'implements' => $enum->implements, 'stmts' => $enum->stmts, 'attrGroups' => $enum->attrGroups], $enum->getAttributes());
+                $asClass->namespacedName = $enum->namespacedName;
+                $classLikes[] = $asClass;
+            }
+            foreach ($classLikes as $class) {
                 if (!$class->namespacedName instanceof Node\Name) continue;
                 $className = $class->namespacedName->toString();
                 if ($this->declarations?->isDuplicate($className)) continue;
@@ -477,6 +484,10 @@ final class GraphHook implements AfterAnalysisHook
                     continue;
                 }
                 $indexFile($path);
+                [$calledClass, $calledMethod] = explode('::', $call['to'], 2) + [1 => ''];
+                if (!isset($nodes[$target]) && in_array(strtolower($calledMethod), ['cases', 'from', 'tryfrom'], true) && $context->codebase->enumExists($calledClass)) {
+                    continue; // engine-provided enum method without a source body
+                }
                 if (!isset($nodes[$target])) {
                     $unresolved[] = [$call['file'], $call['position'], 'Call target declaration was not uniquely indexed: ' . $call['to']];
                     continue;
@@ -867,8 +878,8 @@ final class GraphHook implements AfterAnalysisHook
     /** @return array<string, array{string, string, string, ?string}> */
     /**
      * Resolves receivers through the type Mago inferred for the exact receiver expression. Only unions of named
-     * class-likes (optionally nullable) qualify: `$this`/`static` types keep overridable dispatch unresolved, and
-     * mixed, object, generic or callable shapes stay unresolved.
+     * class-likes (optionally nullable, `$this`/`static`, intersections or templates bounded by them) qualify; every
+     * edge is later expanded over the class hierarchy. Mixed, object, array or callable shapes stay unresolved.
      *
      * @param list<Node\Expr\MethodCall> $calls
      * @param array<string, list<string>|null> $cache
@@ -898,13 +909,25 @@ final class GraphHook implements AfterAnalysisHook
     }
 
     /** @return list<string>|null */
-    private static function namedClasses(?\Mago\Sdk\Analyzer\Type $type): ?array
+    private static function namedClasses(?\Mago\Sdk\Analyzer\Type $type, int $depth = 0): ?array
     {
         if ($type === null) return null;
         $classes = [];
         foreach ($type->atomicTypes as $atomic) {
             if ($atomic instanceof \Mago\Sdk\Analyzer\Type\SimpleAtomicType && $atomic->kind === \Mago\Sdk\Analyzer\Type\SimpleAtomicTypeKind::Null) continue;
-            if (!$atomic instanceof \Mago\Sdk\Analyzer\Type\NamedObjectType || $atomic->isThis || $atomic->static || ($atomic->intersections ?? []) !== []) return null;
+            if ($atomic instanceof \Mago\Sdk\Analyzer\Type\GenericParameterType) {
+                // A template value is a subtype of its constraint; hierarchy expansion covers every subtype.
+                $constraint = $depth < 4 ? self::namedClasses($atomic->constraint, $depth + 1) : null;
+                if ($constraint === null) return null;
+                foreach ($constraint as $class) $classes[$class] = true;
+                continue;
+            }
+            if ($atomic instanceof \Mago\Sdk\Analyzer\Type\EnumType) {
+                $classes[ltrim($atomic->name, '\\')] = true; // an enum or one of its cases
+                continue;
+            }
+            // $this/static and intersections are subtypes of the named class: hierarchy expansion covers them.
+            if (!$atomic instanceof \Mago\Sdk\Analyzer\Type\NamedObjectType) return null;
             $classes[ltrim($atomic->name, '\\')] = true;
         }
         return $classes === [] ? null : array_keys($classes);
