@@ -3,7 +3,10 @@
 ## Unreleased
 
 - Fall back to the type Mago inferred for the receiver expression when no constructor proof applies. Calls on local variables, parameters, method-return chains and reassigned or branched locals now become edges when the type is a union of named class-likes; `$this`/`static`, `mixed` and shapes stay unresolved.
-- Interface-typed inferred receivers are reported as "Inferred receiver type is an interface; implementation dispatch is not modeled" instead of an unindexed call target.
+- Resolve inherited methods to their declaring class (`LoggerData::withException()` declared in `BasicLoggable`) instead of reporting an absent call target; methods inherited from classes outside the namespace root are skipped like other external calls.
+- Expand overridable dispatch over the complete class hierarchy: `$this->method()` and `static::method()` in non-final classes and inferred receiver types (including interfaces) produce an edge to every declaration a descendant can select. An incomplete or oversized hierarchy is reported explicitly.
+- Resolve `parent::method()` calls.
+- Constructors inherited from classes outside the namespace root (for example `\RuntimeException`) no longer make the graph incomplete.
 
 ## 1.4.2 — 2026-12-08
 

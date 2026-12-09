@@ -23,11 +23,14 @@ foreach (["readonlyclass", "passedasargument", "nullabledependency", "declaredre
 foreach (["mutablepassedbyargument", "openprotectedreadonly", "chainedreceiver", "localvariable", "parameterreceiver"] as $class) {
     if (($evidence["app\\http\\{$class}::run -> lib\\store::save"] ?? null) !== "Mago inferred receiver type Lib\\Store") throw new RuntimeException("Missing inferred receiver edge for {$class}.");
 }
-foreach (["MixedReceiver", "OverridableThis"] as $class) {
+if (!isset($edges["app\\http\\overridablethis::run -> app\\http\\overridablethis::hook"], $edges["app\\http\\overridablethis::run -> app\\http\\overridingchild::hook"])) throw new RuntimeException("Overridable this dispatch was not expanded over the class hierarchy.");
+if (!str_contains($unknown, "Class hierarchy is incomplete or too large for dispatch of App\\Http\\Orphan::hook")) throw new RuntimeException("Incomplete class hierarchy was accepted.");
+foreach (["MixedReceiver"] as $class) {
     if (!str_contains($unknown, "Unresolved instance receiver in App\\Http\\{$class}::run")) throw new RuntimeException("Unproven receiver was accepted for {$class}.");
 }
-foreach (array_keys($edges) as $edge) if (str_starts_with($edge, "app\\http\\mixedreceiver::") || str_starts_with($edge, "app\\http\\overridablethis::")) throw new RuntimeException("Unproven receiver produced an edge: {$edge}.");
-if (!str_contains($unknown, "Inferred receiver type is an interface; implementation dispatch is not modeled: Lib\\Port")) throw new RuntimeException("Interface receiver was not reported.");
-foreach (array_keys($edges) as $edge) if (str_starts_with($edge, "app\\http\\interfacereceiver::")) throw new RuntimeException("Interface receiver produced an edge: {$edge}.");
+foreach (array_keys($edges) as $edge) if (str_starts_with($edge, "app\\http\\mixedreceiver::") || str_starts_with($edge, "app\\http\\orphan::")) throw new RuntimeException("Unproven receiver produced an edge: {$edge}.");
+if (!isset($edges["app\\http\\interfacereceiver::run -> lib\\portimplementation::load"])) throw new RuntimeException("Interface receiver was not dispatched to its implementation.");
+if (!isset($edges["app\\http\\inheritedmethod::run -> lib\\basestore::archive"])) throw new RuntimeException("Inherited method was not resolved to its declaration.");
+if (!isset($edges["app\\http\\parentcall::run -> lib\\basestore::archive"])) throw new RuntimeException("parent:: call was not resolved.");
 echo "Readonly and inferred receiver resolution passed\n";
 ' "$output/snapshot.json"

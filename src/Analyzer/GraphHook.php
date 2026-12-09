@@ -26,6 +26,9 @@ use PhpParser\ParserFactory;
 /** Deterministic shortest paths through literal calls and proven service bindings. */
 final class GraphHook implements AfterAnalysisHook
 {
+    /** Evidence prefix of an edge whose receiver type is expanded over its class hierarchy before traversal. */
+    private const HIERARCHY_EVIDENCE = "hierarchy\0";
+
     private const MAX_GRAPH_EVIDENCE_BYTES = 4096;
     /** @var array<string, array<int, true>> */
     private array $serviceBoundPositions = [];
@@ -107,7 +110,18 @@ final class GraphHook implements AfterAnalysisHook
                         [$staticCalls, $instanceCalls, $functionCalls, $creations, $indirect] = CallCollector::collect($method->stmts ?? []);
                         foreach ($indirect as $call) $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "Nested or indirect dispatch in {$symbol} is not modeled"];
                         foreach ($staticCalls as $call) {
-                            if (!$call->class instanceof Node\Name || !$call->name instanceof Node\Identifier || in_array(strtolower($call->class->toString()), ['static', 'parent'], true)) {
+                            $relative = $call->class instanceof Node\Name ? strtolower($call->class->toString()) : '';
+                            if ($call->name instanceof Node\Identifier && $relative === 'parent' && $class->extends instanceof Node\Name) {
+                                // parent:: binds exactly to the parent's declaration; inheritance is resolved with the target.
+                                $parentClass = ($class->extends->getAttribute('resolvedName') ?? $class->extends)->toString();
+                                $calls[] = self::edge($symbol, $parentClass . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, 'parent method call');
+                                continue;
+                            }
+                            if ($call->name instanceof Node\Identifier && $relative === 'static') {
+                                $calls[] = self::edge($symbol, $className . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, self::HIERARCHY_EVIDENCE . 'static::' . $call->name->toString(), $serviceId);
+                                continue;
+                            }
+                            if (!$call->class instanceof Node\Name || !$call->name instanceof Node\Identifier || in_array($relative, ['static', 'parent'], true)) {
                                 $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "Dynamic or relative static call in {$symbol}"];
                                 continue;
                             }
@@ -168,12 +182,17 @@ final class GraphHook implements AfterAnalysisHook
                         // Fallback: Mago's inferred receiver type, accepted only when it names concrete class-likes.
                         $inferred = $typedReceivers === [] ? [] : self::inferredReceiverClasses($files[$path], $typedReceivers, $receiverTypes);
                         foreach ($typedReceivers as $index => $call) {
+                            if ($call->var instanceof Node\Expr\Variable && $call->var->name === 'this') {
+                                // Overridable $this dispatch: expanded to every declaration in the class hierarchy.
+                                $calls[] = self::edge($symbol, $className . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, self::HIERARCHY_EVIDENCE . '$this->' . $call->name->toString(), $serviceId);
+                                continue;
+                            }
                             if ($inferred[$index] === null) {
                                 $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "Unresolved instance receiver in {$symbol}"];
                                 continue;
                             }
                             foreach ($inferred[$index] as $targetClass) {
-                                $evidence = 'Mago inferred receiver type ' . $targetClass;
+                                $evidence = self::HIERARCHY_EVIDENCE . 'Mago inferred receiver type ' . $targetClass;
                                 if ($call->getAttribute('eagerCallback')) $evidence = 'literal instance callback via ' . $evidence;
                                 $calls[] = self::edge($symbol, $targetClass . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, $evidence);
                             }
@@ -186,7 +205,8 @@ final class GraphHook implements AfterAnalysisHook
                             $targetClass = strtolower($creation->class->toString()) === 'self' ? $className : ($creation->class->getAttribute('resolvedName') ?? $creation->class)->toString();
                             if (!$graph->withinRoot($targetClass)) continue;
                             $target = self::constructorTarget($targetClass, $context, $constructorTargets);
-                            if ($target === null || (is_string($target) && !$graph->withinRoot(explode('::', $target, 2)[0]))) {
+                            if (is_string($target) && !$graph->withinRoot(explode('::', $target, 2)[0])) continue; // inherited vendor constructor, like any call outside the root
+                            if ($target === null) {
                                 $methodUnresolved[] = [$source->path, $creation->getStartFilePos(), "Constructor target is outside the modeled source graph: {$targetClass}"];
                                 continue;
                             }
@@ -266,7 +286,8 @@ final class GraphHook implements AfterAnalysisHook
                         $targetClass = ($creation->class->getAttribute('resolvedName') ?? $creation->class)->toString();
                         if (!$graph->withinRoot($targetClass)) continue;
                         $target = self::constructorTarget($targetClass, $context, $constructorTargets);
-                        if ($target === null || (is_string($target) && !$graph->withinRoot(explode('::', $target, 2)[0]))) {
+                        if (is_string($target) && !$graph->withinRoot(explode('::', $target, 2)[0])) continue;
+                        if ($target === null) {
                             $functionUnresolved[] = [$source->path, $creation->getStartFilePos(), "Constructor target is outside the modeled source graph: {$targetClass}"];
                             continue;
                         }
@@ -333,18 +354,56 @@ final class GraphHook implements AfterAnalysisHook
             }
             return $resolvedAliases[$key] = !$invalid && count($matches) === 1 ? $matches[0] : null;
         };
+        $dispatchCache = [];
+        $dispatchTargets = function (string $class, string $method) use (&$dispatchCache, $context): ?array {
+            $key = strtolower($class . '::' . $method);
+            if (array_key_exists($key, $dispatchCache)) return $dispatchCache[$key];
+            $names = [$class, ...$context->codebase->getClassDescendants($class)];
+            if (count($names) > 256) return $dispatchCache[$key] = null;
+            $types = $context->codebase->getMultipleClassLikes($names);
+            $declarations = $context->codebase->getMultipleDeclaringMethods(array_map(static fn (string $name) => new \Mago\Sdk\Analyzer\Metadata\MemberIdentifier($name, $method), $names));
+            $targets = [];
+            foreach ($names as $index => $name) {
+                $type = $types[$index];
+                if ($type === null || $type->hasIncompleteHierarchy()) return $dispatchCache[$key] = null;
+                $declaringClass = $declarations[$index]?->identifier->class;
+                if ($declaringClass === null) {
+                    // Only an interface or abstract class may lack a body; a concrete class would dispatch to __call.
+                    if ($type->kind === \Mago\Sdk\Analyzer\Metadata\ClassLikeKind::Interface || $type->flags->contains(\Mago\Sdk\Analyzer\Metadata\MetadataFlags::ABSTRACT)) continue;
+                    return $dispatchCache[$key] = null;
+                }
+                $declaring = $context->codebase->getClassLike($declaringClass);
+                if ($declaring === null) return $dispatchCache[$key] = null;
+                if ($declaring->kind === \Mago\Sdk\Analyzer\Metadata\ClassLikeKind::Interface) continue;
+                $targets[strtolower($declaring->originalName)] = $declaring->originalName;
+            }
+            return $dispatchCache[$key] = array_values($targets);
+        };
         $targetKey = static fn (array $call): string => self::nodeKey($call['to'], $canonicalService[$call['service_id'] ?? ''] ?? null);
-        $outgoing = function (string $key) use (&$edges, &$nodes, &$unresolved, $graph, $context, $files, $indexFile, $resolveAlias, $targetKey): array {
+        $outgoing = function (string $key) use (&$edges, &$nodes, &$unresolved, $graph, $context, $files, $indexFile, $resolveAlias, $targetKey, $dispatchTargets): array {
             if (isset($edges[$key])) return $edges[$key];
             foreach ($nodes[$key]['unresolved'] as $issue) $unresolved[] = $issue;
             $calls = array_values(array_filter($nodes[$key]['calls'], static fn ($call) => $graph->withinRoot(self::targetType($call['to']))));
+            $expanded = [];
             foreach ($calls as $index => $call) {
-                if (str_contains($call['evidence'], 'Mago inferred receiver type ')) {
-                    // An inferred value is not known to come from the container, so a Symfony alias does not apply.
-                    [$receiverType] = explode('::', $call['to'], 2);
-                    if ($context->codebase->getInterface($receiverType) !== null) {
-                        $unresolved[] = [$call['file'], $call['position'], 'Inferred receiver type is an interface; implementation dispatch is not modeled: ' . $receiverType];
-                        unset($calls[$index]);
+                if (str_starts_with($call['evidence'], self::HIERARCHY_EVIDENCE)) {
+                    // Dispatch on a receiver whose runtime class may be any descendant of the static type (an inferred
+                    // value is not known to come from the container, so Symfony aliases do not apply): add an edge to
+                    // every declaration a descendant can select.
+                    unset($calls[$index]);
+                    [$receiverType, $method] = explode('::', $call['to'], 2);
+                    $targets = $dispatchTargets($receiverType, $method);
+                    if ($targets === null) {
+                        $unresolved[] = [$call['file'], $call['position'], 'Class hierarchy is incomplete or too large for dispatch of ' . $call['to']];
+                        continue;
+                    }
+                    $evidence = substr($call['evidence'], strlen(self::HIERARCHY_EVIDENCE));
+                    foreach ($targets as $declaring) {
+                        $edge = $call;
+                        $edge['to'] = $declaring . '::' . $method;
+                        $edge['evidence'] = count($targets) === 1 && strcasecmp($declaring, $receiverType) === 0 ? $evidence : "class hierarchy dispatch of {$evidence} -> {$declaring}";
+                        if (strcasecmp($declaring, $receiverType) !== 0) $edge['service_id'] = null;
+                        if ($graph->withinRoot($declaring)) $expanded[] = $edge;
                     }
                     continue;
                 }
@@ -360,7 +419,7 @@ final class GraphHook implements AfterAnalysisHook
                 $calls[$index]['to'] = $concrete . '::' . $method;
                 $calls[$index]['evidence'] = "Symfony AsAlias {$interface} -> {$concrete}";
             }
-            $calls = array_values($calls);
+            $calls = [...array_values($calls), ...$expanded];
             $nodes[$key]['calls'] = $calls;
             if ($calls === []) return $edges[$key] = [];
             $methodCalls = array_values(array_filter($calls, static fn ($call) => !str_starts_with($call['to'], 'function:')));
@@ -368,14 +427,27 @@ final class GraphHook implements AfterAnalysisHook
                 [$class, $method] = explode('::', $call['to'], 2);
                 return new \Mago\Sdk\Analyzer\Metadata\MemberIdentifier($class, $method);
             }, $methodCalls);
-            $metadata = $members === [] ? [] : $context->codebase->getMultipleMethods($members);
+            $metadata = $members === [] ? [] : $context->codebase->getMultipleDeclaringMethods($members);
             $methodIndex = 0;
             $result = [];
             foreach ($calls as $call) {
+                $declaration = str_starts_with($call['to'], 'function:') ? null : ($metadata[$methodIndex++] ?? null);
+                $declaringClass = $declaration?->identifier->class;
+                if ($declaringClass !== null) {
+                    [$calledClass, $calledMethod] = explode('::', $call['to'], 2);
+                    if (strcasecmp($declaringClass, $calledClass) !== 0) {
+                        // Inherited method: the body executed is the ancestor's (or trait's) declaration.
+                        $declaringClass = $context->codebase->getClassLike($declaringClass)?->originalName ?? $declaringClass;
+                        if (!$graph->withinRoot($declaringClass)) continue; // declared outside the root, like any call there
+                        $call['to'] = $declaringClass . '::' . $calledMethod;
+                        $call['evidence'] .= " (inherited from {$declaringClass})";
+                        $call['service_id'] = null;
+                    }
+                }
                 $target = $targetKey($call);
                 $location = str_starts_with($call['to'], 'function:')
                     ? $context->codebase->getFunction(substr($call['to'], strlen('function:')))?->location->file
-                    : ($metadata[$methodIndex++]?->location->file ?? null);
+                    : ($declaration?->location->file ?? null);
                 $path = is_string($location) ? $this->policy->relativePath($location) : null;
                 if ($path === null || !isset($files[$path])) {
                     $unresolved[] = [$call['file'], $call['position'], 'Call target absent from the complete Mago source set: ' . $call['to']];

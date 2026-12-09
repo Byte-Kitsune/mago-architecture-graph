@@ -109,7 +109,11 @@ php -r '
 $issues=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR)["issues"];
 $incomplete=array_values(array_filter($issues,fn($issue)=>$issue["code"]==="byte-kitsune/architecture-graph/scope-graph-incomplete"));
 $proofs=array_values(array_filter($issues,fn($issue)=>str_ends_with($issue["code"],"-entrypoint-method")));
-if (count($incomplete)!==1 || $proofs!==[] || !(str_contains($incomplete[0]["message"],"Unresolved instance receiver") || str_contains($incomplete[0]["message"],"interface; implementation dispatch is not modeled: App\\Port"))) throw new RuntimeException("Mutable constructor property was treated as a proof.");
+// The mutable property is not a container proof. Its declared interface type has a single implementation in
+// the complete class hierarchy, so the call is proven through hierarchy dispatch instead.
+if ($incomplete!==[] || count($proofs)!==1) throw new RuntimeException("Mutable constructor property classification changed.");
+$evidence=implode(" ",array_column(json_decode(substr($proofs[0]["notes"][0],strlen("graph-evidence: ")),true,512,JSON_THROW_ON_ERROR)["edges"],"evidence"));
+if (!str_contains($evidence,"class hierarchy dispatch of Mago inferred receiver type App\\Port -> App\\Gateway") || str_contains($evidence,"constructor-attested") || str_contains($evidence,"AsAlias")) throw new RuntimeException("Mutable constructor property was treated as a container proof.");
 echo "Mutable property corpus passed\n";
 ' "$report"
 cd ../dispatch-corpus
@@ -122,7 +126,7 @@ php -r '
 $issues=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR)["issues"];
 $denied=array_values(array_filter($issues,fn($issue)=>str_ends_with($issue["code"],"scope-forbidden-entrypoint-method")));
 $incomplete=array_values(array_filter($issues,fn($issue)=>str_ends_with($issue["code"],"scope-graph-incomplete")));
-if (count($denied)!==9 || count($incomplete)!==15) throw new RuntimeException("Expanded dispatch classification changed.");
+if (count($denied)!==9 || count($incomplete)!==14) throw new RuntimeException("Expanded dispatch classification changed.");
 $reasons=implode(" ",array_column($incomplete,"message"));
 foreach (["Nested or indirect dispatch", "Dynamic function", "Dynamic or relative construction", "not a static method", "Unresolved instance receiver", "Unproven callback invocation", "function:App\\dynamicHelper", "Unproven Symfony container lookup", "Symfony container lookup result escapes immediate call"] as $reason) if (!str_contains($reasons,$reason)) throw new RuntimeException("Missing dispatch gap: ".$reason);
 $edges=[];
