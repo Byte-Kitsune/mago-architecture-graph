@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Native engine: build syntax trees by moving subtrees instead of re-serializing every nested node (about a third less engine work; emitted syntax trees are byte-identical), and add the shared engine's batched, parallel source indexing and query-budget optimizations used by Doctrine Query Budget.
+
 ## 1.4.4 — 2026-12-09
 
 - Add `scope_graph.incomplete_level` (`error` by default, `warning` or `note`) to set the severity of `scope-graph-incomplete` issues. Gaps are still reported and proofs and the attestation keep `complete: false`.
