@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Native engine: build syntax trees by moving subtrees instead of re-serializing every nested node (about a third less engine work; emitted syntax trees are byte-identical), and add the shared engine's batched, parallel source indexing and query-budget optimizations used by Doctrine Query Budget.
+- Native engine: buffer responses instead of writing them through the 1 KiB line buffer, and stop deep-copying results into the response envelope (syntax trees reach PHP about three times faster).
+- Building PHP syntax nodes from the engine is about three times faster: each node class is prepared once and cloned instead of reflected per node.
+- `scope_graph`: fetch the inferred receiver types of a file in one host request instead of one per method, skip the type query for `$this` receivers (their type is not used), and fetch declaring-method metadata for all newly indexed graph nodes at once. On a synthetic 5,300-file project the run time dropped from 64 s to 35 s; reports are unchanged.
 
 ## 1.4.4 — 2026-12-09
 

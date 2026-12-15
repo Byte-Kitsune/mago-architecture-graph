@@ -78,6 +78,7 @@ final class GraphHook implements AfterAnalysisHook
         // With the complete function set known, calls that can only reach the global builtin are fully qualified,
         // so builtins such as array_map are recognized exactly as if written with a leading backslash.
         $functionExists = [];
+        $freshNodes = []; // nodes indexed since the last declaring-method prefetch
         $qualifyGlobalFunctions = function (array $statements) use (&$functionExists, $context, $finder): void {
             $calls = [];
             $names = [];
@@ -96,7 +97,7 @@ final class GraphHook implements AfterAnalysisHook
                 $call->name = new Node\Name\FullyQualified($call->name->toString(), $call->name->getAttributes());
             }
         };
-        $indexFile = function (string $path) use ($qualifyGlobalFunctions, &$nodes, &$indexed, &$duplicates, &$unresolved, &$aliasesByClass, &$functionCoverage, &$constructorTargets, $serviceVariants, $files, $context, $parser, $finder, $graph, $comments): void {
+        $indexFile = function (string $path) use ($qualifyGlobalFunctions, &$nodes, &$freshNodes, &$indexed, &$duplicates, &$unresolved, &$aliasesByClass, &$functionCoverage, &$constructorTargets, $serviceVariants, $files, $context, $parser, $finder, $graph, $comments): void {
             if (isset($indexed[$path])) return;
             $indexed[$path] = true;
             $context->cancellation->throwIfCancelled();
@@ -118,6 +119,23 @@ final class GraphHook implements AfterAnalysisHook
                 $asClass->namespacedName = $enum->namespacedName;
                 $classLikes[] = $asClass;
             }
+            // Every class shares the per-file results below; receiver types are fetched in one host request
+            // per file instead of one per method. Misses (e.g. other service variants) are still queried below.
+            $collected = [];
+            $injected = [];
+            $candidates = [];
+            foreach ($classLikes as $class) {
+                if (!$class->namespacedName instanceof Node\Name) continue;
+                $className = $class->namespacedName->toString();
+                if ($this->declarations?->isDuplicate($className)) continue;
+                $properties = $injected[spl_object_id($class) . ''] ??= $this->injectedProperties($class, $finder);
+                foreach ($class->getMethods() as $method) {
+                    foreach (($collected[spl_object_id($method)] ??= CallCollector::collect($method->stmts ?? []))[1] as $call) {
+                        if (self::typedReceiverCandidate($call, $class, $className, $properties)) $candidates[] = $call;
+                    }
+                }
+            }
+            self::prefetchReceiverTypes($files[$path], $candidates, $receiverTypes);
             foreach ($classLikes as $class) {
                 if (!$class->namespacedName instanceof Node\Name) continue;
                 $className = $class->namespacedName->toString();
@@ -125,7 +143,7 @@ final class GraphHook implements AfterAnalysisHook
                 $aliasesByClass[strtolower($className)] = self::asAlias($class);
                 $variants = [null, ...array_values($serviceVariants[strtolower($className)] ?? [])];
                 foreach ($variants as $serviceId) {
-                    $properties = $this->injectedProperties($class, $finder, $serviceId);
+                    $properties = $injected[spl_object_id($class) . ($serviceId === null ? '' : "\0" . $serviceId)] ??= $this->injectedProperties($class, $finder, $serviceId);
                     foreach ($class->getMethods() as $method) {
                         $symbol = $className . '::' . $method->name->toString();
                         $key = self::nodeKey($symbol, $serviceId);
@@ -137,7 +155,7 @@ final class GraphHook implements AfterAnalysisHook
                         }
                         $calls = [];
                         $methodUnresolved = [];
-                        [$staticCalls, $instanceCalls, $functionCalls, $creations, $indirect] = CallCollector::collect($method->stmts ?? []);
+                        [$staticCalls, $instanceCalls, $functionCalls, $creations, $indirect] = $collected[spl_object_id($method)] ??= CallCollector::collect($method->stmts ?? []);
                         foreach ($indirect as $call) $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "Nested or indirect dispatch in {$symbol} is not modeled"];
                         foreach ($staticCalls as $call) {
                             $relative = $call->class instanceof Node\Name ? strtolower($call->class->toString()) : '';
@@ -210,7 +228,9 @@ final class GraphHook implements AfterAnalysisHook
                             $calls[] = self::edge($symbol, $targetClass . '::' . $call->name->toString(), $path, $source->path, $source->contents, $call, $evidence, $targetService ?? ($call->var instanceof Node\Expr\Variable && $call->var->name === 'this' ? $serviceId : null));
                         }
                         // Fallback: Mago's inferred receiver type, accepted only when it names concrete class-likes.
-                        $inferred = $typedReceivers === [] ? [] : self::inferredReceiverClasses($files[$path], $typedReceivers, $receiverTypes);
+                        // A $this receiver is dispatched over the class hierarchy below; its inferred type is not used.
+                        $inferredCalls = array_filter($typedReceivers, static fn (Node\Expr $call): bool => !($call->var instanceof Node\Expr\Variable && $call->var->name === 'this'));
+                        $inferred = $inferredCalls === [] ? [] : self::inferredReceiverClasses($files[$path], $inferredCalls, $receiverTypes);
                         foreach ($typedReceivers as $index => $call) {
                             if ($call->var instanceof Node\Expr\Variable && $call->var->name === 'this') {
                                 // Overridable $this dispatch: expanded to every declaration in the class hierarchy.
@@ -276,6 +296,7 @@ final class GraphHook implements AfterAnalysisHook
                             [$targetSymbol, $evidence, $targetService] = $target;
                             $calls[] = self::edge($symbol, $targetSymbol, $path, $source->path, $source->contents, $call, $evidence, $targetService ?? (str_contains($evidence, 'this') ? $serviceId : null));
                         }
+                        $freshNodes[] = $key;
                         $nodes[$key] = ['symbol' => $symbol, 'class' => $className, 'service_id' => $serviceId, 'path' => $path, 'file' => $source->path, 'line' => $method->getStartLine(), 'position' => $method->getStartFilePos(), 'column' => self::column($source->contents, $method->getStartFilePos()) + 1, 'static' => $method->isStatic(), 'calls' => $calls, 'unresolved' => $methodUnresolved, 'bounded_recursion' => RecursionProof::bounded($class, $method, $className)];
                     }
                 }
@@ -337,6 +358,7 @@ final class GraphHook implements AfterAnalysisHook
                         if ($target === null) $functionUnresolved[] = [$source->path, $call->getStartFilePos(), "Named function call {$function} in {$symbol} is not modeled"];
                         elseif ($target !== false) $calls[] = self::edge($symbol, 'function:' . $target, $path, $source->path, $source->contents, $call, 'project function call');
                     }
+                    $freshNodes[] = $key;
                     $nodes[$key] = ['symbol' => $symbol, 'class' => '', 'path' => $path, 'file' => $source->path, 'line' => $declaration->getStartLine(), 'position' => $declaration->getStartFilePos(), 'column' => self::column($source->contents, $declaration->getStartFilePos()) + 1, 'static' => false, 'calls' => $calls, 'unresolved' => $functionUnresolved, 'bounded_recursion' => false];
                 }
             }
@@ -410,7 +432,34 @@ final class GraphHook implements AfterAnalysisHook
             return $dispatchCache[$key] = array_values($targets);
         };
         $targetKey = static fn (array $call): string => self::nodeKey($call['to'], $canonicalService[$call['service_id'] ?? ''] ?? null);
-        $outgoing = function (string $key) use (&$edges, &$nodes, &$unresolved, $graph, $context, $files, $indexFile, $resolveAlias, $targetKey, $dispatchTargets): array {
+        $declaringMethods = [];
+        // Declaring-method lookups are pure codebase queries. Each host query that misses the SDK cache costs time
+        // proportional to that cache, so the lookups for every node indexed since the last prefetch (plus the batch
+        // being expanded) are fetched together; the per-node lookup in $outgoing only queries what is still missing.
+        $prefetchDeclaring = function (array $keys) use (&$declaringMethods, &$freshNodes, &$edges, &$nodes, $graph, $context): void {
+            $keys = [...$freshNodes, ...$keys];
+            $freshNodes = [];
+            $members = [];
+            $interfaces = [];
+            foreach ($keys as $key) {
+                if (isset($edges[$key]) || !isset($nodes[$key])) continue;
+                foreach ($nodes[$key]['calls'] as $call) {
+                    if (str_starts_with($call['to'], 'function:') || str_starts_with($call['evidence'], self::HIERARCHY_EVIDENCE) || !$graph->withinRoot(self::targetType($call['to']))) continue;
+                    // A property call may still be rewritten to an AsAlias target; its interface check is fetched here as well.
+                    if (str_starts_with($call['evidence'], 'declared promoted property ') || str_starts_with($call['evidence'], 'constructor-attested property ')) $interfaces[strtolower(self::targetType($call['to']))] = self::targetType($call['to']);
+                    if (!array_key_exists($call['to'], $declaringMethods)) $members[$call['to']] = true;
+                }
+            }
+            foreach (array_chunk(array_values($interfaces), 4096) as $chunk) $context->codebase->getMultipleInterfaces($chunk);
+            foreach (array_chunk(array_keys($members), 4096) as $chunk) {
+                $metadata = $context->codebase->getMultipleDeclaringMethods(array_map(static function (string $member) {
+                    [$class, $method] = explode('::', $member, 2);
+                    return new \Mago\Sdk\Analyzer\Metadata\MemberIdentifier($class, $method);
+                }, $chunk));
+                foreach ($chunk as $index => $member) $declaringMethods[$member] = $metadata[$index] ?? null;
+            }
+        };
+        $outgoing = function (string $key) use (&$edges, &$nodes, &$unresolved, &$declaringMethods, $graph, $context, $files, $indexFile, $resolveAlias, $targetKey, $dispatchTargets): array {
             if (isset($edges[$key])) return $edges[$key];
             foreach ($nodes[$key]['unresolved'] as $issue) $unresolved[] = $issue;
             $calls = array_values(array_filter($nodes[$key]['calls'], static fn ($call) => $graph->withinRoot(self::targetType($call['to']))));
@@ -453,11 +502,17 @@ final class GraphHook implements AfterAnalysisHook
             $nodes[$key]['calls'] = $calls;
             if ($calls === []) return $edges[$key] = [];
             $methodCalls = array_values(array_filter($calls, static fn ($call) => !str_starts_with($call['to'], 'function:')));
-            $members = array_map(static function ($call) {
-                [$class, $method] = explode('::', $call['to'], 2);
-                return new \Mago\Sdk\Analyzer\Metadata\MemberIdentifier($class, $method);
-            }, $methodCalls);
-            $metadata = $members === [] ? [] : $context->codebase->getMultipleDeclaringMethods($members);
+            $missing = [];
+            foreach ($methodCalls as $call) if (!array_key_exists($call['to'], $declaringMethods)) $missing[$call['to']] = true;
+            if ($missing !== []) {
+                $members = array_map(static function (string $member) {
+                    [$class, $method] = explode('::', $member, 2);
+                    return new \Mago\Sdk\Analyzer\Metadata\MemberIdentifier($class, $method);
+                }, array_keys($missing));
+                $fetched = $context->codebase->getMultipleDeclaringMethods($members);
+                foreach (array_keys($missing) as $index => $member) $declaringMethods[$member] = $fetched[$index] ?? null;
+            }
+            $metadata = array_map(static fn (array $call) => $declaringMethods[$call['to']], $methodCalls);
             $methodIndex = 0;
             $result = [];
             foreach ($calls as $call) {
@@ -511,6 +566,7 @@ final class GraphHook implements AfterAnalysisHook
             }
             $snapshotNodes = [];
             $snapshotEdges = [];
+            if (count($nodes) <= 50000) $prefetchDeclaring(array_keys($nodes));
             foreach (array_keys($nodes) as $key) {
                 $context->cancellation->throwIfCancelled();
                 if (count($nodes) > 50000) throw new \RuntimeException('Graph export exceeds 50000 nodes.');
@@ -552,8 +608,9 @@ final class GraphHook implements AfterAnalysisHook
             $native = \ByteKitsune\MagoNative\Engine::enabled();
             if ($native) {
                 $edgeCache = [];
-                $callback = function (array $request) use (&$edgeCache, &$nodes, $outgoing, $targetKey, $graph, $context): array {
+                $callback = function (array $request) use (&$edgeCache, &$nodes, $outgoing, $prefetchDeclaring, $targetKey, $graph, $context): array {
                     $expand = $depth = [];
+                    $prefetchDeclaring($request['graph_batch']['expand']);
                     foreach ($request['graph_batch']['expand'] as $key) {
                         $context->cancellation->throwIfCancelled();
                         $edgeCache[$key] = $outgoing($key);
@@ -908,6 +965,37 @@ final class GraphHook implements AfterAnalysisHook
             foreach (array_keys($missing) as $position => $key) $cache[$key] = self::namedClasses($types[$position]);
         }
         return array_map(static fn (?string $key): ?array => $key === null ? null : $cache[$key], $keys);
+    }
+
+    /** Mirrors the receiver checks of the call loop for the default service variant: true when the call would need Mago's inferred type. */
+    private static function typedReceiverCandidate(Node\Expr $call, Node\Stmt\Class_ $class, string $className, array $properties): bool
+    {
+        if (!$call->name instanceof Node\Identifier) return false;
+        if ($call->var instanceof Node\Expr\Variable && $call->var->name === 'this') return false; // dispatched by hierarchy, type unused
+        if ($call->var instanceof Node\Expr\MethodCall && self::isContainerGet($call->var, $properties)) return false;
+        if ($call instanceof Node\Expr\MethodCall && self::isContainerGet($call, $properties)) return false;
+        return self::receiverBinding($call->var, $call->name->toString(), $class, $className, $properties) === null;
+    }
+
+    /** Fills the per-file receiver type cache in one request. A rejected batch is left to the per-method lookups. @param list<Node\Expr\MethodCall|Node\Expr\NullsafeMethodCall> $calls */
+    private static function prefetchReceiverTypes(\Mago\Sdk\Analyzer\FileAnalysis $file, array $calls, array &$cache): void
+    {
+        $missing = [];
+        foreach ($calls as $call) {
+            $start = $call->var->getStartFilePos();
+            $end = $call->var->getEndFilePos();
+            if ($start < 0 || $end < $start) continue;
+            $key = $start . ':' . ($end + 1);
+            if (!array_key_exists($key, $cache)) $missing[$key] = new Span($start, $end + 1);
+        }
+        foreach (array_chunk($missing, 4096, true) as $chunk) {
+            try {
+                $types = $file->getMultipleExpressionTypes(array_values($chunk));
+            } catch (\Mago\Sdk\Exception\InvalidArgumentException) {
+                continue;
+            }
+            foreach (array_keys($chunk) as $position => $key) $cache[$key] = self::namedClasses($types[$position]);
+        }
     }
 
     /** @return list<string>|null */
