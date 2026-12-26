@@ -263,7 +263,7 @@ final class GraphHook implements AfterAnalysisHook
                             if ($target !== false) $calls[] = self::edge($symbol, $target, $path, $source->path, $source->contents, $creation, 'literal constructor call');
                         }
                         foreach ($functionCalls as $call) {
-                            if ($call->isFirstClassCallable()) {
+                            if ($call->isPartialFunctionApplication()) {
                                 $methodUnresolved[] = [$source->path, $call->getStartFilePos(), "First-class function callable in {$symbol} is not an invocation"];
                                 continue;
                             }
@@ -345,7 +345,7 @@ final class GraphHook implements AfterAnalysisHook
                         if ($target !== false) $calls[] = self::edge($symbol, $target, $path, $source->path, $source->contents, $creation, 'literal constructor call');
                     }
                     foreach ($functionCalls as $call) {
-                        if ($call->isFirstClassCallable() || !$call->name instanceof Node\Name) {
+                        if ($call->isPartialFunctionApplication() || !$call->name instanceof Node\Name) {
                             $functionUnresolved[] = [$source->path, $call->getStartFilePos(), "Dynamic or deferred function call in {$symbol}"];
                             continue;
                         }
@@ -805,7 +805,7 @@ final class GraphHook implements AfterAnalysisHook
         foreach (array_slice($statements, 1) as $statement) {
             if (!$statement instanceof Node\Stmt\Expression || !$statement->expr instanceof Node\Expr\MethodCall) return null;
             $call = $statement->expr;
-            if (!$call->name instanceof Node\Identifier || $call->isFirstClassCallable() || !$call->var instanceof Node\Expr\Variable || $call->var->name !== $assignment->var->name) return null;
+            if (!$call->name instanceof Node\Identifier || $call->isPartialFunctionApplication() || !$call->var instanceof Node\Expr\Variable || $call->var->name !== $assignment->var->name) return null;
             foreach ($call->args as $argument) {
                 if ($argument->unpack || $argument->byRef || !self::simpleArgument($argument->value, $assignment->var->name)) return null;
             }
@@ -834,7 +834,7 @@ final class GraphHook implements AfterAnalysisHook
         foreach (array_slice($statements, 1) as $statement) {
             if (!$statement instanceof Node\Stmt\Expression || !$statement->expr instanceof Node\Expr\MethodCall) return null;
             $call = $statement->expr;
-            if (!$call->name instanceof Node\Identifier || $call->isFirstClassCallable() || !$call->var instanceof Node\Expr\Variable || $call->var->name !== $assignment->var->name) return null;
+            if (!$call->name instanceof Node\Identifier || $call->isPartialFunctionApplication() || !$call->var instanceof Node\Expr\Variable || $call->var->name !== $assignment->var->name) return null;
             foreach ($call->args as $argument) {
                 if ($argument->unpack || $argument->byRef || !self::simpleArgument($argument->value, $assignment->var->name)) return null;
             }

@@ -6,7 +6,7 @@ The engine is resolved from MAGO_NATIVE_ENGINE, a local native/bin or native/tar
 
 ## Linux libc selection
 
-The installer reads the running PHP process's loaded libraries from `/proc/self/maps` to distinguish glibc from musl without running shell commands. Alpine/musl selects the static `-musl` asset. If libc cannot be identified (for example, restricted procfs or static PHP), the portable static musl asset is selected. GNU and musl engines use separate cache directories; a previously cached GNU executable is not reused on musl. The engine protocol version remains 0.4.2.
+The installer reads the running PHP process's loaded libraries from `/proc/self/maps` to distinguish glibc from musl without running shell commands. Alpine/musl selects the static `-musl` asset. If libc cannot be identified (for example, restricted procfs or static PHP), the portable static musl asset is selected. GNU and musl engines use separate cache directories; a previously cached GNU executable is not reused on musl. The engine protocol version is 0.5.0-rc.1.
 
 ## Installation and offline use
 
@@ -21,18 +21,18 @@ Equivalent installers are provided by the other packages. Set XDG_CACHE_HOME to 
 For a source build:
 
 ```sh
-cargo +1.99.0 build --release --locked --manifest-path native/Cargo.toml
+cargo +1.100.0 build --release --locked --manifest-path native/Cargo.toml
 export MAGO_NATIVE_ENGINE=/absolute/path/to/native/target/release/mago-extension-engine
 mago analyze
 ```
 
-Source builds use Rust 1.99.0 because the pinned Mago parser dependency declares that requirement. The host SDK continues to support Mago >=1.50,<2.0. Existing RC1/RC2 binaries must be replaced with engine 0.4.2.
+Source builds use Rust 1.100.0 because the pinned Mago parser dependency declares that requirement. The host SDK continues to support Mago >=1.70,<2.0. Older binaries must be replaced with engine 0.5.0-rc.1.
 
 ## Parsing and diagnostics
 
 The default parser performs no PHP grammar fallback. Unsupported syntax is reported as incomplete/error evidence rather than being treated as a successful empty analysis.
 
-Still rejected (each with a specific message, the file is reported as incomplete): property hooks, partial-application `?` placeholders, integer literals beyond 64 bits, non-finite float literals, string literals that are not valid UTF-8, and sources that are not valid UTF-8. To check native AST parity against php-parser for your own sources:
+Still rejected (each with a specific message, the file is reported as incomplete): property hooks, integer literals beyond 64 bits, non-finite float literals, string literals that are not valid UTF-8, and sources that are not valid UTF-8. To check native AST parity against php-parser for your own sources:
 
 ```sh
 MAGO_NATIVE_ENGINE=/path/to/mago-extension-engine php tests/native-ast-parity.php src/Some/File.php ...
@@ -62,4 +62,4 @@ Higher-order execution through `array_map` currently has an unknown query bound 
 
 ## Engine 0.4.x
 
-The shared kernel is synchronized with Doctrine Query Budget callback-effects improvements. Engine binaries and SHA-256 checksums are published with Architecture Graph releases and installed into a separate cache; `MAGO_NATIVE_ENGINE` remains an explicit override. Engine 0.4.1 (Architecture Graph v1.4.1) completes native PHP syntax coverage and replaces 0.4.0 in its own cache directory. Engine 0.4.2 (Architecture Graph v1.4.5) speeds up indexing, syntax transport and batched host queries and replaces 0.4.1 the same way. All adapters in a shared worker must use engine 0.4.2.
+The shared kernel is synchronized with Doctrine Query Budget callback-effects improvements. Engine binaries and SHA-256 checksums are published with Architecture Graph releases and installed into a separate cache; `MAGO_NATIVE_ENGINE` remains an explicit override. Engine 0.4.1 (Architecture Graph v1.4.1) completes native PHP syntax coverage and replaces 0.4.0 in its own cache directory. Engine 0.4.2 (Architecture Graph v1.4.5) speeds up indexing, syntax transport and batched host queries and replaces 0.4.1 the same way. Engine 0.5.0-rc.1 (Architecture Graph v1.5.0-RC1) uses the Mago 1.71.0 parser, accepts partial application placeholders and releases query-budget sessions. All adapters in a shared worker must use engine 0.5.0-rc.1.

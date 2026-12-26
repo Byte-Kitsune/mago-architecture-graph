@@ -3,20 +3,20 @@
 [![Tests](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/check.yml)
 [![Security Check](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/security.yml)
 
-Path-aware module boundaries and a conservative PHP call graph for [Mago](https://mago.carthage.software/1.50.0/en/). This package is a Mago **Analyzer** plugin. Use Mago Guard for ordinary namespace and structural rules; this package adds checks that need the source path, parsed namespace, or a proven call path.
+Path-aware module boundaries and a conservative PHP call graph for [Mago](https://mago.carthage.software/1.71.0/en/). This package is a Mago **Analyzer** plugin. Use Mago Guard for ordinary namespace and structural rules; this package adds checks that need the source path, parsed namespace, or a proven call path.
 
 See the [runnable example](examples/README.md) for a controller that crosses a hidden module boundary and reaches a forbidden method through another service.
 
 ## Install and run
 
-The Composer requirement `^1.50` permits later Mago 1.x releases and excludes 2.x.
-Mago 1.50 remains the tested API floor; older releases are not covered.
+The Composer requirement `^1.70` permits later Mago 1.x releases and excludes 2.x.
+Mago 1.70 is the tested API floor; older releases are not covered.
 CI checks this floor and the latest compatible 1.x release.
 
-Requires PHP 8.2+ and Mago >=1.50.0,<2.0.0. Pin the stable release in your project:
+Requires PHP 8.2+ and Mago >=1.70.0,<2.0.0. Pin the release in your project:
 
 ```sh
-composer require --dev "carthage-software/mago:^1.50" byte-kitsune/mago-architecture-graph:1.2.0
+composer require --dev "carthage-software/mago:^1.70" byte-kitsune/mago-architecture-graph:1.5.0-RC1
 ```
 
 Add an extension host to `mago.toml` (keep your normal `[source]` paths configured):
@@ -335,6 +335,29 @@ Inspection emits no boundary or permission findings. Injection alone is not a ca
 
 An existing explicit policy can instead pass a trailing `graphObserver` closure to `create()`. That export respects its source root, namespace, exclusions and configured scopes, but includes callers independently of allowed/denied method permissions. Existing policy enforcement remains unchanged.
 
+## Use it in the editor
+
+`mago language-server` (experimental since Mago 1.70) runs this extension on every edit. The worker reads its configuration once, so list those files in `mago.toml`; Mago then reloads the project when they change:
+
+```toml
+[language-server]
+restart-on = [".mago"]
+```
+
+## Mago Guard or this package?
+
+Mago Guard can now keep a namespace private and name its public part. Prefer it for rules that only need fixed namespaces:
+
+```toml
+[[guard.perimeter.restrictions]]
+dependency = "App\\Billing\\"
+not-dependency = ["App\\Billing\\Contract\\"]
+allow-from = ["App\\Billing\\"]
+reason = "Use App\\Billing\\Contract; everything else in Billing is private."
+```
+
+Keep the rule in this package when it matches the source path as well as the namespace, isolates every member of a module family with captures, grants single entrances, allows only external entrypoints, or follows calls through other services (`scope_graph`). Guard has no equivalent for these.
+
 ## Develop
 
 ```sh
@@ -405,4 +428,4 @@ recursion investigation.
 
 ## Framework callbacks
 
-Follow proven literal eager callback edges; preserve deferred/generator/empty controls and unresolved graph gaps. Expose declaration-only framework hook inventory. The source-snapshot API is `inspectFrameworkHooks($analysis)`. Hook declarations do not prove request activation. All engine-0.4.2 companion packages must be updated together. See [callback coverage](https://github.com/Byte-Kitsune/mago-doctrine-query-budget/blob/main/CALLBACK_COVERAGE.md) for supported families and conservative limits.
+Follow proven literal eager callback edges; preserve deferred/generator/empty controls and unresolved graph gaps. Expose declaration-only framework hook inventory. The source-snapshot API is `inspectFrameworkHooks($analysis)`. Hook declarations do not prove request activation. All engine-0.5.0-rc.1 companion packages must be updated together. See [callback coverage](https://github.com/Byte-Kitsune/mago-doctrine-query-budget/blob/main/CALLBACK_COVERAGE.md) for supported families and conservative limits.

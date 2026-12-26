@@ -18,7 +18,13 @@ final class CallCollector
             if ($node instanceof Node\Expr\Closure || $node instanceof Node\Expr\ArrowFunction || $node instanceof Node\Stmt\Function_ || $node instanceof Node\Stmt\Class_) {
                 $unknown[] = $node; continue;
             }
-            if ($node instanceof Node\Expr\FuncCall && !$node->isFirstClassCallable()) {
+            if ($node instanceof Node\Expr\BinaryOp\Pipe) {
+                // `$value |> callable` calls the right side immediately.
+                self::pushCallback($node->right, $stack, $unknown);
+                $stack[] = $node->left;
+                continue;
+            }
+            if ($node instanceof Node\Expr\FuncCall && !$node->isPartialFunctionApplication()) {
                 if ($node->name instanceof Node\Expr\Closure || $node->name instanceof Node\Expr\ArrowFunction) {
                     self::pushCallback($node->name, $stack, $unknown);
                     foreach (array_reverse($node->args) as $arg) $stack[] = $arg;
@@ -41,15 +47,15 @@ final class CallCollector
                 }
             }
             if ($node instanceof Node\Expr\StaticCall) {
-                if ($node->isFirstClassCallable()) $unknown[] = $node; else $static[] = $node;
+                if ($node->isPartialFunctionApplication()) $unknown[] = $node; else $static[] = $node;
             } elseif ($node instanceof Node\Expr\MethodCall) {
-                if ($node->isFirstClassCallable()) $unknown[] = $node; else $instance[] = $node;
+                if ($node->isPartialFunctionApplication()) $unknown[] = $node; else $instance[] = $node;
             } elseif ($node instanceof Node\Expr\FuncCall) {
-                if ($node->isFirstClassCallable()) $unknown[] = $node; else $functions[] = $node;
+                if ($node->isPartialFunctionApplication()) $unknown[] = $node; else $functions[] = $node;
             } elseif ($node instanceof Node\Expr\New_) $constructors[] = $node;
             elseif ($node instanceof Node\Expr\NullsafeMethodCall) {
                 // `?->` calls immediately unless the receiver is null, in which case nothing is called.
-                if ($node->isFirstClassCallable()) $unknown[] = $node; else $instance[] = $node;
+                if ($node->isPartialFunctionApplication()) $unknown[] = $node; else $instance[] = $node;
             }
             foreach (array_reverse($node->getSubNodeNames()) as $field) {
                 $value = $node->$field;
@@ -112,14 +118,14 @@ final class CallCollector
             foreach (array_reverse($callback->stmts) as $stmt) $stack[] = $stmt;
             return;
         }
-        if ($callback instanceof Node\Expr\StaticCall && $callback->isFirstClassCallable()) {
-            $stack[] = new Node\Expr\StaticCall($callback->class, $callback->name, [], array_merge($callback->getAttributes(), ['eagerCallback' => true])); return;
+        if ($callback instanceof Node\Expr\StaticCall && $callback->isPartialFunctionApplication()) {
+            $stack[] = new Node\Expr\StaticCall($callback->class, $callback->name, self::appliedArguments($callback), array_merge($callback->getAttributes(), ['eagerCallback' => true])); return;
         }
-        if ($callback instanceof Node\Expr\MethodCall && $callback->isFirstClassCallable()) {
-            $stack[] = new Node\Expr\MethodCall($callback->var, $callback->name, [], array_merge($callback->getAttributes(), ['eagerCallback' => true])); return;
+        if ($callback instanceof Node\Expr\MethodCall && $callback->isPartialFunctionApplication()) {
+            $stack[] = new Node\Expr\MethodCall($callback->var, $callback->name, self::appliedArguments($callback), array_merge($callback->getAttributes(), ['eagerCallback' => true])); return;
         }
-        if ($callback instanceof Node\Expr\FuncCall && $callback->isFirstClassCallable()) {
-            $stack[] = new Node\Expr\FuncCall($callback->name, [], array_merge($callback->getAttributes(), ['eagerCallback' => true])); return;
+        if ($callback instanceof Node\Expr\FuncCall && $callback->isPartialFunctionApplication()) {
+            $stack[] = new Node\Expr\FuncCall($callback->name, self::appliedArguments($callback), array_merge($callback->getAttributes(), ['eagerCallback' => true])); return;
         }
         if ($callback instanceof Node\Expr\New_) { $stack[] = new Node\Expr\MethodCall($callback, new Node\Identifier('__invoke'), [], array_merge($callback->getAttributes(), ['eagerCallback' => true])); return; }
         if ($callback instanceof Node\Scalar\String_ && !str_contains($callback->value, '::') && self::symbol($callback->value)) {
@@ -143,6 +149,16 @@ final class CallCollector
         // A callback expression may itself construct objects or call a factory.
         $unknown[] = $callback;
         if (!$callback instanceof Node\Expr\Variable) $stack[] = $callback;
+    }
+    /** Arguments of the call a partial application eventually makes; placeholders become opaque values. @return list<Node\Arg> */
+    private static function appliedArguments(Node\Expr\CallLike $callback): array
+    {
+        $arguments = [];
+        foreach ($callback->getRawArgs() as $argument) {
+            if ($argument instanceof Node\Arg) $arguments[] = $argument;
+            elseif ($argument instanceof Node\ArgPlaceholder) $arguments[] = new Node\Arg(new Node\Expr\Variable("\0applied"), name: $argument->name);
+        }
+        return $arguments;
     }
     private static function hasYield(array $nodes): bool
     {
