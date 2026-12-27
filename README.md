@@ -1,8 +1,5 @@
 # Mago Architecture Graph
 
-[![Tests](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/check.yml)
-[![Security Check](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/Byte-Kitsune/mago-architecture-graph/actions/workflows/security.yml)
-
 Path-aware module boundaries and a conservative PHP call graph for [Mago](https://mago.carthage.software/1.71.0/en/). This package is a Mago **Analyzer** plugin. Use Mago Guard for ordinary namespace and structural rules; this package adds checks that need the source path, parsed namespace, or a proven call path.
 
 See the [runnable example](examples/README.md) for a controller that crosses a hidden module boundary and reaches a forbidden method through another service.
@@ -11,7 +8,7 @@ See the [runnable example](examples/README.md) for a controller that crosses a h
 
 The Composer requirement `^1.70` permits later Mago 1.x releases and excludes 2.x.
 Mago 1.70 is the tested API floor; older releases are not covered.
-CI checks this floor and the latest compatible 1.x release.
+Every release is checked against this floor and the latest compatible 1.x release.
 
 Requires PHP 8.2+ and Mago >=1.70.0,<2.0.0. Pin the release in your project:
 
@@ -366,6 +363,16 @@ sh tests/smoke.sh
 sh tests/inspection.sh
 ```
 
+Checks, builds and releases run on a Linux machine; there are no GitHub Actions. `tools/check.sh` needs PHP, Composer, Python 3 and rustup, works on a temporary copy, and covers the oldest and newest supported Mago with both backends. The Alpine test runs only when Docker does.
+
+```sh
+tools/check.sh
+tools/release.sh 1.2.3-RC1 --dry-run
+tools/release.sh 1.2.3-RC1
+```
+
+`release.sh` runs the checks, then tags the commit, pushes it and creates the GitHub release with `gh`; a version suffix makes it a prerelease. It also builds the engine binaries that all three packages download, so release this package first.
+
 The fictional corpora cover allowed, denied and incomplete paths through a real Mago worker. Licensed under [MIT](LICENSE).
 
 
@@ -420,7 +427,13 @@ findings.
 Rust is the default computational backend on this development branch. The
 version-matched PHP SDK adapter remains. Missing native binaries are installed
 from the platform release asset into a shared cache after checksum verification.
-Linux x86_64 and both macOS architectures are covered by native-mode CI.
+Binaries are published for Linux x86_64 and arm64. **On macOS**, or if you prefer your
+own build, compile the engine once (needs [Rust](https://rustup.rs)). All three
+extensions then use it:
+
+```sh
+php vendor/byte-kitsune/mago-architecture-graph/bin/install-native.php --build
+```
 
 See [native backend details](NATIVE_BACKEND.md) for offline installation, source
 builds, explicit reference-backend comparisons and the pending project-specific
