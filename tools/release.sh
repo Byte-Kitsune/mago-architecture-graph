@@ -43,5 +43,5 @@ if [ -n "$dry" ]; then
 fi
 branch=$(git symbolic-ref --short HEAD)
 git tag "$tag" "$commit"
-git push --atomic origin "$branch" "$tag"
+git push --atomic origin "$branch" "$tag" || { git tag -d "$tag"; fail "GitHub rejected the push; nothing was published."; }
 gh release create "$tag" "${assets[@]}" --repo "$repository" --title "$version" --notes-file "$work/notes.md" "${flags[@]}"
