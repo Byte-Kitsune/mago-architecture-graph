@@ -26,9 +26,7 @@ final class ArchitecturePlugin implements Plugin
             else $registry->registerNodeAnalysisHook(new BoundaryHook($this->policy));
         }
         if ($this->policy->graph?->enabled) {
-            $declarations = new DeclarationIndex($this->policy);
-            $registry->registerCodebaseScanHook($declarations);
-            $registry->registerAfterAnalysisHook(new GraphHook($this->policy, $this->classBindings, $this->serviceConfigurationComplete, $declarations, $this->serviceClassBindings, $this->serviceConstructorBindings, $this->graphObserver, $this->commentMarkers));
+            $registry->registerAfterAnalysisHook(new GraphHook($this->policy, $this->classBindings, $this->serviceConfigurationComplete, $this->serviceClassBindings, $this->serviceConstructorBindings, $this->graphObserver, $this->commentMarkers));
         }
     }
 }

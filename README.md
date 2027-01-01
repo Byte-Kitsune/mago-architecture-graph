@@ -1,6 +1,6 @@
 # Mago Architecture Graph
 
-Path-aware module boundaries and a conservative PHP call graph for [Mago](https://mago.carthage.software/1.71.0/en/). This package is a Mago **Analyzer** plugin. Use Mago Guard for ordinary namespace and structural rules; this package adds checks that need the source path, parsed namespace, or a proven call path.
+Path-aware module boundaries and a conservative PHP call graph for [Mago](https://mago.carthage.software/1.74.1/en/). This package is a Mago **Analyzer** plugin. Use Mago Guard for ordinary namespace and structural rules; this package adds checks that need the source path, parsed namespace, or a proven call path.
 
 See the [runnable example](examples/README.md) for a controller that crosses a hidden module boundary and reaches a forbidden method through another service.
 
@@ -334,7 +334,7 @@ An existing explicit policy can instead pass a trailing `graphObserver` closure 
 
 ## Use it in the editor
 
-`mago language-server` (experimental since Mago 1.70) runs this extension on every edit. The worker reads its configuration once, so list those files in `mago.toml`; Mago then reloads the project when they change:
+`mago language-server` (experimental since Mago 1.70) runs this extension while you edit; since Mago 1.74.1 its after-analysis checks follow once you pause for a second. The worker reads its configuration once, so list those files in `mago.toml`; Mago then reloads the project when they change:
 
 ```toml
 [language-server]

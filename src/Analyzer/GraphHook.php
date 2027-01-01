@@ -19,9 +19,6 @@ use Mago\Sdk\SourceLocation;
 use Mago\Sdk\Span;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
-use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\NameResolver;
-use PhpParser\ParserFactory;
 
 /** Deterministic shortest paths through literal calls and proven service bindings. */
 final class GraphHook implements AfterAnalysisHook
@@ -34,7 +31,7 @@ final class GraphHook implements AfterAnalysisHook
     private array $serviceBoundPositions = [];
 
     /** @param array<string, string> $classBindings @param array<string, string> $serviceClassBindings @param array<string, array<int, ?string>> $serviceConstructorBindings */
-    public function __construct(private readonly Policy $policy, private readonly array $classBindings = [], private readonly bool $serviceConfigurationComplete = true, private readonly ?DeclarationIndex $declarations = null, private readonly array $serviceClassBindings = [], private readonly array $serviceConstructorBindings = [], private readonly ?\Closure $graphObserver = null, private readonly ?array $commentMarkers = null)
+    public function __construct(private readonly Policy $policy, private readonly array $classBindings = [], private readonly bool $serviceConfigurationComplete = true, private readonly array $serviceClassBindings = [], private readonly array $serviceConstructorBindings = [], private readonly ?\Closure $graphObserver = null, private readonly ?array $commentMarkers = null)
     {
         foreach ($serviceConstructorBindings as $id => $positions) {
             $class = strtolower($serviceClassBindings[$id]);
@@ -46,7 +43,6 @@ final class GraphHook implements AfterAnalysisHook
     {
         $graph = $this->policy->graph;
         if ($graph === null || !$graph->enabled) return;
-        $parser = \ByteKitsune\MagoNative\Parser::create();
         $finder = new NodeFinder();
         $comments = new CommentMetadata($this->commentMarkers);
         $files = [];
@@ -56,6 +52,8 @@ final class GraphHook implements AfterAnalysisHook
             if ($path !== null && ($graph->sourceRoot === '' || str_starts_with($path, $graph->sourceRoot . '/')) && !$graph->excluded($path)) $files[$path] = $file;
         }
         ksort($files);
+        $trees = new SyntaxTrees(static fn (string $path): string => $files[$path]->getSourceFile()->contents);
+        $declarations = DeclarationIndex::build($files, $context);
         $nodes = [];
         $indexed = [];
         $duplicates = [];
@@ -79,10 +77,10 @@ final class GraphHook implements AfterAnalysisHook
         // so builtins such as array_map are recognized exactly as if written with a leading backslash.
         $functionExists = [];
         $freshNodes = []; // nodes indexed since the last declaring-method prefetch
-        $qualifyGlobalFunctions = function (array $statements) use (&$functionExists, $context, $finder): void {
+        $qualifyGlobalFunctions = function (array $functionCalls) use (&$functionExists, $context): void {
             $calls = [];
             $names = [];
-            foreach ($finder->findInstanceOf($statements, Node\Expr\FuncCall::class) as $call) {
+            foreach ($functionCalls as $call) {
                 if (!$call->name instanceof Node\Name || $call->name->isFullyQualified() || !$call->name->isUnqualified()) continue;
                 $namespaced = $call->name->getAttribute('namespacedName');
                 $calls[] = [$call, $namespaced instanceof Node\Name ? $namespaced->toString() : null];
@@ -97,23 +95,22 @@ final class GraphHook implements AfterAnalysisHook
                 $call->name = new Node\Name\FullyQualified($call->name->toString(), $call->name->getAttributes());
             }
         };
-        $indexFile = function (string $path) use ($qualifyGlobalFunctions, &$nodes, &$freshNodes, &$indexed, &$duplicates, &$unresolved, &$aliasesByClass, &$functionCoverage, &$constructorTargets, $serviceVariants, $files, $context, $parser, $finder, $graph, $comments): void {
+        $indexFile = function (string $path) use ($qualifyGlobalFunctions, &$nodes, &$freshNodes, &$indexed, &$duplicates, &$unresolved, &$aliasesByClass, &$functionCoverage, &$constructorTargets, $serviceVariants, $files, $context, $trees, $finder, $graph, $comments, $declarations): void {
             if (isset($indexed[$path])) return;
             $indexed[$path] = true;
             $context->cancellation->throwIfCancelled();
             $source = $files[$path]->getSourceFile();
             try {
-                $statements = $parser->parse($source->contents);
-                $statements = (new NodeTraverser(new NameResolver()))->traverse($statements ?? []);
-                $qualifyGlobalFunctions($statements);
+                $statements = $trees->parse($path);
+                [$classLikes, $enums, $functionCalls] = self::declarationsAndCalls($statements);
+                $qualifyGlobalFunctions($functionCalls);
             } catch (\Throwable $error) {
                 $unresolved[] = [$source->path, 0, 'PHP parse failed; graph coverage is incomplete: ' . self::parseFailure($error)];
                 return;
             }
             if ($this->graphObserver !== null) $comments->index($statements, $path, $source->contents);
             $receiverTypes = [];
-            $classLikes = $finder->findInstanceOf($statements, Node\Stmt\Class_::class);
-            foreach ($finder->findInstanceOf($statements, Node\Stmt\Enum_::class) as $enum) {
+            foreach ($enums as $enum) {
                 // An enum behaves as a final class for dispatch: its methods cannot be overridden.
                 $asClass = new Node\Stmt\Class_($enum->name, ['flags' => \PhpParser\Modifiers::FINAL, 'implements' => $enum->implements, 'stmts' => $enum->stmts, 'attrGroups' => $enum->attrGroups], $enum->getAttributes());
                 $asClass->namespacedName = $enum->namespacedName;
@@ -127,7 +124,7 @@ final class GraphHook implements AfterAnalysisHook
             foreach ($classLikes as $class) {
                 if (!$class->namespacedName instanceof Node\Name) continue;
                 $className = $class->namespacedName->toString();
-                if ($this->declarations?->isDuplicate($className)) continue;
+                if ($declarations->isDuplicate($className)) continue;
                 $properties = $injected[spl_object_id($class) . ''] ??= $this->injectedProperties($class, $finder);
                 foreach ($class->getMethods() as $method) {
                     foreach (($collected[spl_object_id($method)] ??= CallCollector::collect($method->stmts ?? []))[1] as $call) {
@@ -139,7 +136,7 @@ final class GraphHook implements AfterAnalysisHook
             foreach ($classLikes as $class) {
                 if (!$class->namespacedName instanceof Node\Name) continue;
                 $className = $class->namespacedName->toString();
-                if ($this->declarations?->isDuplicate($className)) continue;
+                if ($declarations->isDuplicate($className)) continue;
                 $aliasesByClass[strtolower($className)] = self::asAlias($class);
                 $variants = [null, ...array_values($serviceVariants[strtolower($className)] ?? [])];
                 foreach ($variants as $serviceId) {
@@ -308,7 +305,7 @@ final class GraphHook implements AfterAnalysisHook
                 foreach ($topLevel as $declaration) {
                     if (!$declaration instanceof Node\Stmt\Function_ || !$declaration->namespacedName instanceof Node\Name) continue;
                     $name = $declaration->namespacedName->toString();
-                    if ($this->declarations?->isDuplicateFunction($name)) continue;
+                    if ($declarations->isDuplicateFunction($name)) continue;
                     $symbol = 'function:' . $name;
                     $key = strtolower($symbol);
                     if (isset($nodes[$key]) || isset($duplicates[$key])) {
@@ -363,7 +360,9 @@ final class GraphHook implements AfterAnalysisHook
                 }
             }
         };
-        foreach (array_keys($files) as $path) if ($this->graphObserver !== null || $graph->possibleScopePath($path)) $indexFile($path);
+        $scopePaths = array_values(array_filter(array_map(strval(...), array_keys($files)), fn (string $path): bool => $this->graphObserver !== null || $graph->possibleScopePath($path)));
+        $trees->expect($scopePaths);
+        foreach ($scopePaths as $path) $indexFile($path);
         $starts = [];
         $startCaptures = [];
         foreach ($nodes as $key => $node) {
@@ -374,13 +373,7 @@ final class GraphHook implements AfterAnalysisHook
             }
         }
         ksort($starts);
-        if ($this->declarations !== null) {
-            if (!$this->declarations->complete() && $files !== []) {
-                $first = reset($files);
-                $unresolved[] = [$first->file, 0, 'Complete declaration scan was unavailable'];
-            }
-            foreach ($this->declarations->problems() as [$file, $position, $name]) $unresolved[] = [$file, $position, "Duplicate or unresolved declaration {$name}"];
-        }
+        foreach ($declarations->problems() as [$file, $position, $name]) $unresolved[] = [$file, $position, "Duplicate or unresolved declaration {$name}"];
         if (!$this->serviceConfigurationComplete && $starts !== []) {
             $first = $nodes[array_key_first($starts)];
             $unresolved[] = [$first['file'], $first['position'], 'Trusted Symfony service configuration is incomplete'];
@@ -436,7 +429,7 @@ final class GraphHook implements AfterAnalysisHook
         // Declaring-method lookups are pure codebase queries. Each host query that misses the SDK cache costs time
         // proportional to that cache, so the lookups for every node indexed since the last prefetch (plus the batch
         // being expanded) are fetched together; the per-node lookup in $outgoing only queries what is still missing.
-        $prefetchDeclaring = function (array $keys) use (&$declaringMethods, &$freshNodes, &$edges, &$nodes, $graph, $context): void {
+        $prefetchDeclaring = function (array $keys) use (&$declaringMethods, &$freshNodes, &$edges, &$nodes, &$indexed, $graph, $context, $files, $trees): void {
             $keys = [...$freshNodes, ...$keys];
             $freshNodes = [];
             $members = [];
@@ -456,7 +449,13 @@ final class GraphHook implements AfterAnalysisHook
                     [$class, $method] = explode('::', $member, 2);
                     return new \Mago\Sdk\Analyzer\Metadata\MemberIdentifier($class, $method);
                 }, $chunk));
-                foreach ($chunk as $index => $member) $declaringMethods[$member] = $metadata[$index] ?? null;
+                $targets = [];
+                foreach ($chunk as $index => $member) {
+                    $declaringMethods[$member] = $metadata[$index] ?? null;
+                    $path = isset($metadata[$index]) ? $this->policy->relativePath($metadata[$index]->location->file) : null;
+                    if ($path !== null && isset($files[$path]) && !isset($indexed[$path])) $targets[] = $path;
+                }
+                $trees->expect($targets);
             }
         };
         $outgoing = function (string $key) use (&$edges, &$nodes, &$unresolved, &$declaringMethods, $graph, $context, $files, $indexFile, $resolveAlias, $targetKey, $dispatchTargets): array {
@@ -1023,6 +1022,26 @@ final class GraphHook implements AfterAnalysisHook
         return $classes === [] ? null : array_keys($classes);
     }
 
+    /** Classes, enums and function calls in source order. @param list<Node\Stmt> $statements @return array{list<Node\Stmt\Class_>, list<Node\Stmt\Enum_>, list<Node\Expr\FuncCall>} */
+    private static function declarationsAndCalls(array $statements): array
+    {
+        $classes = $enums = $calls = [];
+        $stack = array_reverse($statements);
+        while (($node = array_pop($stack)) !== null) {
+            if ($node instanceof Node\Expr\FuncCall) $calls[] = $node;
+            elseif ($node instanceof Node\Stmt\Class_) $classes[] = $node;
+            elseif ($node instanceof Node\Stmt\Enum_) $enums[] = $node;
+            $children = [];
+            foreach ($node->getSubNodeNames() as $field) {
+                $value = $node->$field;
+                if ($value instanceof Node) $children[] = $value;
+                elseif (is_array($value)) foreach ($value as $child) if ($child instanceof Node) $children[] = $child;
+            }
+            for ($index = count($children) - 1; $index >= 0; --$index) $stack[] = $children[$index];
+        }
+        return [$classes, $enums, $calls];
+    }
+
     private function injectedProperties(Node\Stmt\Class_ $class, NodeFinder $finder, ?string $serviceId = null): array
     {
         $constructor = $class->getMethod('__construct');
@@ -1070,6 +1089,7 @@ final class GraphHook implements AfterAnalysisHook
             if (isset($declaredReadonly[$property])) $immutable[$property] = true;
             $allowedAssignments[spl_object_id($assignment)] = true;
         }
+        if ($properties === []) return [];
         foreach ($finder->find($class->stmts, static fn (Node $node): bool => $node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignOp || $node instanceof Node\Expr\AssignRef || $node instanceof Node\Expr\PreInc || $node instanceof Node\Expr\PostInc || $node instanceof Node\Expr\PreDec || $node instanceof Node\Expr\PostDec || $node instanceof Node\Stmt\Unset_ || $node instanceof Node\Arg) as $mutation) {
             if ($mutation instanceof Node\Expr\Assign && isset($allowedAssignments[spl_object_id($mutation)])) continue;
             $targets = [];

@@ -96,7 +96,7 @@ foreach ([
 }
 echo "Constructor property checks passed\n";
 
-$serviceHook = new GraphHook(new Policy(__DIR__ . '/alias-corpus', __DIR__ . '/alias-corpus/policy.json'), [], true, null, [
+$serviceHook = new GraphHook(new Policy(__DIR__ . '/alias-corpus', __DIR__ . '/alias-corpus/policy.json'), [], true, [
     'processor.safe' => 'App\\Processor',
     'processor.danger' => 'App\\Processor',
     'safe.port' => 'App\\SafePort',
